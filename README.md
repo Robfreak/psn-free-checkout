@@ -6,7 +6,7 @@ Die Installation erfolgt aus der Rohdatei:
 
 `https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js`
 
-Aktuelle Version: **1.4.0**
+Aktuelle Version: **1.4.1**
 
 Das Skript funktioniert in **allen Regionen und Sprachen** des PlayStation Store (`store.playstation.com/<xx-yy>/…`), nicht nur in de-de. Geprüft wurde es bisher nur in einer angemeldeten de-DE-Sitzung.
 
@@ -72,6 +72,16 @@ Manchmal zeigt die Kopfzeile 0 Artikel an, obwohl der Warenkorb gefüllt ist, od
 Vor dem Neuladen merkt sich das Skript in `sessionStorage` (`psn-free-checkout-zero-reload`), dass es gerade neu geladen hat. Direkt nach dem Neuladen wird eine 0 deshalb für diesen einen Durchlauf akzeptiert (`count 0 after reload -> trusted for this cycle`), damit keine Neulade-Schleife entsteht. Der nächste normale Durchlauf (etwa 20 Sekunden später) darf wieder neu laden. Eine Markierung, die älter als 60 Sekunden ist, wird ignoriert.
 
 Neu geladen wird nur, wenn der Auto-Modus an ist, kein Kassen-iframe offen ist und kein Kauf gerade läuft. Ist `sessionStorage` nicht verfügbar, wird nicht neu geladen.
+
+### Fehler im Warenkorb oder Warenkorb lädt nicht (ab 1.4.1)
+
+Wird während des Öffnens ein weiterer Artikel in den Warenkorb gelegt, kann das Warenkorb-Fenster „Etwas ist schiefgelaufen“ anzeigen. Das Skript erkennt sichtbare Fehlermeldungen in vielen Sprachen (z. B. „Etwas ist schiefgelaufen“, „Something went wrong“, „Une erreur s'est produite“, 問題が発生しました), sichtbare Fehlerbereiche mit `data-testid` oder `data-qa` (z. B. `error-message`) sowie eine Weiterleitung auf `checkout.playstation.com/error`. Auch offene Shadow-DOM-Bereiche werden geprüft. Ausgeblendete Fehlermeldungen werden ignoriert.
+
+Dasselbe gilt, wenn die Artikel im Warenkorb nach 20 Sekunden noch nicht geladen sind. Das Warenkorb-Fenster klickt dann nichts an und meldet den Fehler über denselben gemeinsamen Speicher wie die iframe-Meldung an das Store-Fenster. Dieses schließt das Warenkorb-Fenster, kehrt von `/pages/cart/` zur vorherigen Store-Seite zurück und lädt sie neu. Danach öffnet der normale Durchlauf den Warenkorb erneut und prüft alle Artikel noch einmal auf 0 €.
+
+Wegen solcher Fehler wird höchstens alle 15 Sekunden neu geladen. Tritt vorher ein weiterer Fehler auf, wartet das Skript ohne zu klicken, bis diese Zeit vorbei ist. Erreicht die sofortige Benachrichtigung das Store-Fenster nicht, liest dessen nächster Durchlauf die gespeicherte Meldung. Für diese Neuladevorgänge gibt es eigene Markierungen, getrennt von der Markierung für die Anzeige „0“.
+
+Das geschieht nur bei eingeschaltetem Auto-Modus. Nachdem „Bestellen und bezahlen“ geklickt wurde, unterbricht diese Funktion die Wartezeit auf die Bestellbestätigung nicht. Im Protokoll steht zum Beispiel `cart error detected: Etwas ist schiefgelaufen -> reload`.
 
 ## Die 0-€-Sperre
 

@@ -5,11 +5,14 @@ import {
   clampMaxPurchases,
 } from "./core/timing";
 import type { Lang } from "./i18n";
+import { parseCartErrorSignal, type CartErrorSignal } from "./core/cart-error";
 
 export const STORAGE_KEY = "psn-free-checkout-v1";
 export const RUNTIME_KEY = "psn-free-checkout-runtime-v1";
 export const LOG_KEY = "psn-free-checkout-log-v1";
 export const HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
+export const CART_ERROR_KEY = "psn-free-checkout-cart-error-v1";
+export const CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
 export const CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
 export const SESSION_MARK = "psn-free-checkout-session-mark";
 export const LOG_LIMIT = 80;
@@ -179,6 +182,23 @@ export function loadIframeHeartbeat(): IframeHeartbeat | null {
   return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
 }
 
+export function loadCartError(): CartErrorSignal | null {
+  return parseCartErrorSignal(readShared<unknown>(CART_ERROR_KEY, null));
+}
+
+export function saveCartError(signal: CartErrorSignal | null): void {
+  writeShared(CART_ERROR_KEY, signal);
+}
+
+export function loadLastCartErrorReload(): number | null {
+  const value = readShared<number | null>(CART_ERROR_RELOAD_KEY, null);
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export function saveLastCartErrorReload(at: number): void {
+  writeShared(CART_ERROR_RELOAD_KEY, at);
+}
+
 export function markCartOpened(at = Date.now()): number {
   const current = loadCartOpenedAt();
   if (current != null) return current;
@@ -221,7 +241,7 @@ export function resetSessionIfNewStoreVisit(): SessionState {
 export function watchSharedState(onChange: () => void): void {
   try {
     if (typeof GM_addValueChangeListener === "function") {
-      for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY]) {
+      for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY, CART_ERROR_KEY]) {
         GM_addValueChangeListener(key, () => onChange());
       }
     }

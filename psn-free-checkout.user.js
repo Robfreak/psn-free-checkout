@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.0
+// @version      1.4.1
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -654,6 +654,314 @@
       out.push(`"${visibleText(el).slice(0, 40)}"|aria="${(el.getAttribute("aria-label") || "").slice(0, 40)}"|tid=${tid}|dis=${el.disabled || el.getAttribute("aria-disabled") === "true"}|vis=${isVisible(el)}`);
     });
     return `buttons(${out.length}): ${out.slice(0, 30).join(" ; ")}`;
+  }
+
+  // src/core/cart-error.ts
+  var ERROR_RELOAD_KEY = "psn-free-checkout-error-reload";
+  var ERROR_RELOAD_COOLDOWN_MS = 15e3;
+  var CART_ERROR_PHRASES = [
+    // de
+    "etwas ist schiefgelaufen",
+    "etwas ist schief gelaufen",
+    "etwas ging schief",
+    "ein fehler ist aufgetreten",
+    "ein fehler aufgetreten",
+    "ein unerwarteter fehler aufgetreten",
+    "ein unerwarteter fehler ist aufgetreten",
+    "fehler ist aufgetreten",
+    "es gab ein problem",
+    // en
+    "something went wrong",
+    "something has gone wrong",
+    "an error occurred",
+    "an error has occurred",
+    "an unexpected error occurred",
+    "an unexpected error has occurred",
+    "an error was encountered",
+    "there was an error",
+    "there was a problem",
+    "we encountered an error",
+    "we're having trouble",
+    "couldn't load your cart",
+    // fr
+    "un probl\xE8me est survenu",
+    "une erreur s'est produite",
+    "une erreur est survenue",
+    "un probl\xE8me s'est produit",
+    "quelque chose s'est mal pass\xE9",
+    "une erreur inattendue s'est produite",
+    // es
+    "algo sali\xF3 mal",
+    "algo ha salido mal",
+    "se ha producido un error",
+    "se produjo un error",
+    "ha ocurrido un error",
+    "ocurri\xF3 un error",
+    "se ha producido un problema",
+    "ocurri\xF3 un problema",
+    // it
+    "si \xE8 verificato un errore",
+    "qualcosa \xE8 andato storto",
+    "qualcosa \xE8 andata storta",
+    "si \xE8 verificato un problema",
+    "\xE8 avvenuto un errore",
+    // pt
+    "algo deu errado",
+    "ocorreu um erro",
+    "algo correu mal",
+    "ocorreu um problema",
+    "aconteceu um erro",
+    "algo n\xE3o correu bem",
+    // nl
+    "er is iets misgegaan",
+    "er ging iets mis",
+    "er is een fout opgetreden",
+    "er is een probleem opgetreden",
+    // pl
+    "co\u015B posz\u0142o nie tak",
+    "wyst\u0105pi\u0142 b\u0142\u0105d",
+    "wyst\u0105pi\u0142 problem",
+    "wyst\u0105pi\u0142 nieoczekiwany b\u0142\u0105d",
+    // ru / uk
+    "\u0447\u0442\u043E-\u0442\u043E \u043F\u043E\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
+    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043D\u0435\u043F\u0440\u0435\u0434\u0432\u0438\u0434\u0435\u043D\u043D\u0430\u044F \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043F\u0440\u043E\u0431\u043B\u0435\u043C\u0430",
+    "\u0449\u043E\u0441\u044C \u043F\u0456\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
+    "\u0441\u0442\u0430\u043B\u0430\u0441\u044F \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
+    "\u0432\u0438\u043D\u0438\u043A\u043B\u0430 \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
+    // ja
+    "\u554F\u984C\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
+    "\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
+    "\u554F\u984C\u304C\u751F\u3058\u307E\u3057\u305F",
+    "\u30A8\u30E9\u30FC\u304C\u8D77\u3053\u308A\u307E\u3057\u305F",
+    // zh
+    "\u51FA\u4E86\u70B9\u95EE\u9898",
+    "\u51FA\u4E86\u9EDE\u554F\u984C",
+    "\u51FA\u4E86\u95EE\u9898",
+    "\u51FA\u4E86\u554F\u984C",
+    "\u51FA\u9519\u4E86",
+    "\u51FA\u932F\u4E86",
+    "\u53D1\u751F\u9519\u8BEF",
+    "\u767C\u751F\u932F\u8AA4",
+    "\u53D1\u751F\u4E86\u9519\u8BEF",
+    "\u767C\u751F\u4E86\u932F\u8AA4",
+    "\u51FA\u73B0\u9519\u8BEF",
+    "\u51FA\u73FE\u932F\u8AA4",
+    "\u51FA\u73B0\u95EE\u9898",
+    "\u51FA\u73FE\u554F\u984C",
+    "\u51FA\u73B0\u4E86\u95EE\u9898",
+    "\u51FA\u73FE\u4E86\u554F\u984C",
+    "\u51FA\u73B0\u4E86\u9519\u8BEF",
+    "\u51FA\u73FE\u4E86\u932F\u8AA4",
+    "\u53D1\u751F\u4E86\u4E00\u4E2A\u9519\u8BEF",
+    "\u767C\u751F\u4E86\u4E00\u500B\u932F\u8AA4",
+    "\u53D1\u751F\u95EE\u9898",
+    "\u767C\u751F\u554F\u984C",
+    // ko
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD",
+    // tr
+    "bir \u015Feyler ters gitti",
+    "bir hata olu\u015Ftu",
+    "bir sorun olu\u015Ftu",
+    "bir hata meydana geldi",
+    // cs / sk / hu
+    "n\u011Bco se pokazilo",
+    "do\u0161lo k chyb\u011B",
+    "vyskytla se chyba",
+    "nie\u010Do sa pokazilo",
+    "vyskytla sa chyba",
+    "do\u0161lo k chybe",
+    "valami hiba t\xF6rt\xE9nt",
+    "valami elromlott",
+    "hiba t\xF6rt\xE9nt",
+    "probl\xE9ma mer\xFClt fel",
+    // nordic
+    "n\xE5got gick fel",
+    "n\xE5got har g\xE5tt fel",
+    "ett fel uppstod",
+    "ett fel har uppst\xE5tt",
+    "noget gik galt",
+    "der opstod en fejl",
+    "der er opst\xE5et en fejl",
+    "noe gikk galt",
+    "det oppstod en feil",
+    "en feil oppstod",
+    "jokin meni pieleen",
+    "tapahtui virhe",
+    "virhe tapahtui",
+    // el / ar / he / th / vi
+    "\u03BA\u03AC\u03C4\u03B9 \u03C0\u03AE\u03B3\u03B5 \u03C3\u03C4\u03C1\u03B1\u03B2\u03AC",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03C1\u03BF\u03AD\u03BA\u03C5\u03C8\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03BA\u03AC\u03C0\u03BF\u03B9\u03BF \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C0\u03C1\u03CC\u03B2\u03BB\u03B7\u03BC\u03B1",
+    "\u062D\u062F\u062B \u062E\u0637\u0623",
+    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B \u062E\u0637\u0623 \u0645\u0627",
+    "\u0648\u0627\u062C\u0647\u0646\u0627 \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629 \u0645\u0627",
+    "\u05DE\u05E9\u05D4\u05D5 \u05D4\u05E9\u05EA\u05D1\u05E9",
+    "\u05D0\u05D9\u05E8\u05E2\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
+    "\u05D4\u05EA\u05E8\u05D7\u05E9\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
+    "\u0E40\u0E01\u0E34\u0E14\u0E02\u0E49\u0E2D\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
+    "\u0E21\u0E35\u0E1A\u0E32\u0E07\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
+    "\u0E40\u0E01\u0E34\u0E14\u0E1B\u0E31\u0E0D\u0E2B\u0E32",
+    "\u0111\xE3 x\u1EA3y ra l\u1ED7i",
+    "c\xF3 l\u1ED7i x\u1EA3y ra",
+    "\u0111\xE3 c\xF3 l\u1ED7i x\u1EA3y ra",
+    // other
+    "ceva nu a func\u021Bionat",
+    "a ap\u0103rut o eroare",
+    "s-a produs o eroare",
+    "ceva a mers gre\u0219it",
+    "terjadi kesalahan",
+    "ada yang salah",
+    "terjadi masalah",
+    "\u043D\u0435\u0449\u043E \u0441\u0435 \u043E\u0431\u044A\u0440\u043A\u0430",
+    "\u0432\u044A\u0437\u043D\u0438\u043A\u043D\u0430 \u0433\u0440\u0435\u0448\u043A\u0430",
+    "ne\u0161to je po\u0161lo po zlu",
+    "do\u0161lo je do pogre\u0161ke"
+  ];
+  function normalizeErrorText(text) {
+    return text.normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[’‘ʼ]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  var NORMALIZED = CART_ERROR_PHRASES.map(normalizeErrorText);
+  function matchCartErrorText(text) {
+    if (!text) return null;
+    const normalized = normalizeErrorText(text);
+    return NORMALIZED.find((phrase) => normalized.includes(phrase)) ?? null;
+  }
+  function isCartErrorIdentifier(id) {
+    if (!id) return false;
+    const split = id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+    if (!split.replace(/terror/g, "").includes("error")) return false;
+    if (/(coupon|voucher|promo|redeem|wallet|no-error|noerror|without-error)/.test(split)) return false;
+    return true;
+  }
+  function isCheckoutErrorPath(pathname) {
+    return /(?:^|\/)(?:error|errors|error-page)(?:\/|$|\.html?$)/i.test(pathname);
+  }
+  function parseCartErrorSignal(value) {
+    if (!value || typeof value !== "object") return null;
+    const v = value;
+    if (v.action !== "cart error -> reload" || typeof v.id !== "string" || typeof v.at !== "number" || !Number.isFinite(v.at) || typeof v.text !== "string") return null;
+    return {
+      id: v.id,
+      at: v.at,
+      action: v.action,
+      text: v.text,
+      sessionId: typeof v.sessionId === "string" ? v.sessionId : "",
+      ...typeof v.frameStartedAt === "number" ? { frameStartedAt: v.frameStartedAt } : {}
+    };
+  }
+  function errorReloadWaitMs(last, now) {
+    if (last == null || !Number.isFinite(last) || last <= 0) return 0;
+    const age = now - last;
+    if (age >= ERROR_RELOAD_COOLDOWN_MS) return 0;
+    return Math.min(ERROR_RELOAD_COOLDOWN_MS, ERROR_RELOAD_COOLDOWN_MS - age);
+  }
+  function isStoreCartPath(pathname) {
+    return /^(?:\/[a-z]{2}-[a-z]{2})?\/(?:pages\/)?cart\/?$/i.test(pathname);
+  }
+
+  // src/cart-error-dom.ts
+  var SKIP_TAGS = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TEXTAREA", "IFRAME"]);
+  var INLINE_TAGS = /* @__PURE__ */ new Set(["SPAN", "B", "STRONG", "EM", "I", "A", "SMALL", "U", "MARK", "FONT", "CODE", "LABEL", "SUB", "SUP"]);
+  function parentOf(el) {
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode();
+    return root && root.host ? root.host : null;
+  }
+  function shown(el, cache) {
+    const cached = cache.get(el);
+    if (cached != null) return cached;
+    let result = true;
+    const parent = parentOf(el);
+    if (parent && !shown(parent, cache)) {
+      result = false;
+    } else {
+      const style = window.getComputedStyle(el);
+      if (el.hidden || el.hasAttribute("hidden") || style.display === "none" || style.opacity !== "" && Number(style.opacity) === 0 || SKIP_TAGS.has(el.tagName)) {
+        result = false;
+      }
+    }
+    cache.set(el, result);
+    return result;
+  }
+  function textVisible(el, cache) {
+    if (!shown(el, cache)) return false;
+    const style = window.getComputedStyle(el);
+    if (style.visibility === "hidden" || style.visibility === "collapse") return false;
+    if (style.display === "contents") return true;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function isProductName(el) {
+    const ids = `${el.getAttribute("data-testid") || ""} ${el.getAttribute("data-qa") || ""}`;
+    return /item-tile-name/i.test(ids) || el.id === "psn-free-checkout-host";
+  }
+  function visibleContent(root, cache, errors) {
+    const parts = [];
+    const walk = (node) => {
+      if (node.nodeType === 3) {
+        const parent = node.parentElement ?? (node.parentNode?.host ?? null);
+        const text = node.textContent || "";
+        if (parent && text.trim() && textVisible(parent, cache)) parts.push(text);
+        else if (text && !text.trim()) parts.push(" ");
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 9 && node.nodeType !== 11) return;
+      let boundary = false;
+      if (node.nodeType === 1) {
+        const el = node;
+        if (isProductName(el) || !shown(el, cache)) {
+          parts.push(" ");
+          return;
+        }
+        boundary = !INLINE_TAGS.has(el.tagName);
+        if (boundary) parts.push(" ");
+        if (errors && (isCartErrorIdentifier(el.getAttribute("data-testid")) || isCartErrorIdentifier(el.getAttribute("data-qa")))) {
+          errors.push(el);
+        }
+      }
+      const sr = node.nodeType === 1 ? node.shadowRoot : null;
+      if (sr) walk(sr);
+      node.childNodes.forEach(walk);
+      if (boundary) parts.push(" ");
+    };
+    walk(root);
+    return parts.join("").replace(/\s+/g, " ").trim();
+  }
+  function detectCartError() {
+    if (isCheckoutErrorPath(location.pathname)) return `checkout error URL ${location.pathname}`;
+    if (!document.body) return null;
+    const cache = /* @__PURE__ */ new Map();
+    const errors = [];
+    const text = visibleContent(document.body, cache, errors);
+    for (const el of errors) {
+      if (el.matches('[data-testid="unified-cart-item-tile"], [data-testid="unified-cart-items-list"]')) continue;
+      if (el.querySelector('[data-testid="unified-cart-item-tile"]')) continue;
+      const content = visibleContent(el, cache);
+      if (!content) continue;
+      const id = el.getAttribute("data-testid") || el.getAttribute("data-qa") || "";
+      return `${content.slice(0, 160)} [${id}]`;
+    }
+    const phrase = matchCartErrorText(text);
+    if (phrase) {
+      const lower = text.toLowerCase();
+      const index = lower.indexOf(phrase);
+      return index >= 0 ? text.slice(index, index + Math.max(phrase.length, 120)).trim() : phrase;
+    }
+    const compactPhrase = matchCartErrorText(text.replace(/([\u3000-\u9fff\uac00-\ud7af])\s+(?=[\u3000-\u9fff\uac00-\ud7af])/g, "$1"));
+    return compactPhrase;
   }
 
   // src/core/price.ts
@@ -1360,6 +1668,8 @@
   var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
   var LOG_KEY = "psn-free-checkout-log-v1";
   var HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
+  var CART_ERROR_KEY = "psn-free-checkout-cart-error-v1";
+  var CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
   var CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
   var SESSION_MARK = "psn-free-checkout-session-mark";
   var LOG_LIMIT = 80;
@@ -1469,6 +1779,19 @@
     if (!stored || typeof stored.at !== "number") return null;
     return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
   }
+  function loadCartError() {
+    return parseCartErrorSignal(readShared(CART_ERROR_KEY, null));
+  }
+  function saveCartError(signal) {
+    writeShared(CART_ERROR_KEY, signal);
+  }
+  function loadLastCartErrorReload() {
+    const value = readShared(CART_ERROR_RELOAD_KEY, null);
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+  function saveLastCartErrorReload(at) {
+    writeShared(CART_ERROR_RELOAD_KEY, at);
+  }
   function markCartOpened(at = Date.now()) {
     const current = loadCartOpenedAt();
     if (current != null) return current;
@@ -1505,7 +1828,7 @@
   function watchSharedState(onChange) {
     try {
       if (typeof GM_addValueChangeListener === "function") {
-        for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY]) {
+        for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY, CART_ERROR_KEY]) {
           GM_addValueChangeListener(key, () => onChange());
         }
       }
@@ -1524,6 +1847,15 @@
   var heartbeatTimer = null;
   var sharedWatchStarted = false;
   var sawCartIframe = false;
+  var cartErrorLatched = null;
+  var cartErrorSignalId = null;
+  var errorReloading = false;
+  var frameUnloading = false;
+  var frameStartedAt = Date.now();
+  var cooldownLoggedFor = null;
+  var storageErrorLoggedFor = null;
+  var lastStoreUrl = null;
+  var frameId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
   function isTopWindow() {
     try {
       return window.top === window;
@@ -1549,7 +1881,11 @@
     if (!isCheckoutHost()) return false;
     return /\/cart\b/i.test(location.pathname) || /\/unified\/cart\b/i.test(location.pathname);
   }
+  function isErrorIframe() {
+    return !isTopWindow() && isCheckoutHost() && isCheckoutErrorPath(location.pathname);
+  }
   function frameRole() {
+    if (isErrorIframe()) return "iframe-cart-error";
     if (isCartIframe()) return "iframe-cart";
     if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) return "top-confirmation";
     if (isTopWindow() && isStoreHost()) return "top-store";
@@ -1659,11 +1995,15 @@
       pauseAuto(t(settings.lang, "limit"));
       return;
     }
+    if (isTopWindow() && isStoreHost()) {
+      rememberStoreUrl();
+      if (processCartErrorSignal()) return;
+    }
     if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) {
       handleConfirmation();
       return;
     }
-    if (isCartIframe()) {
+    if (isCartIframe() || isErrorIframe()) {
       await handleCartFrame();
       return;
     }
@@ -1726,7 +2066,197 @@
     window.setTimeout(() => location.reload(), 150);
     return true;
   }
+  function rememberStoreUrl() {
+    if (isTopWindow() && isStoreHost() && !isStoreCartPath(location.pathname)) {
+      lastStoreUrl = location.href;
+    }
+  }
+  function checkoutFrames() {
+    return Array.from(
+      document.querySelectorAll(
+        'iframe[src*="checkout.playstation.com"], iframe[src*="/unified/cart"]'
+      )
+    ).filter((frame) => Boolean(frame.getAttribute("src")));
+  }
+  function purchaseRecentlySubmitted() {
+    if (purchaseClicked) return true;
+    const at = loadSession().purchaseClickedAt;
+    return at != null && Date.now() - at < confirmWaitMs();
+  }
+  function requestCartErrorReload(text) {
+    if (frameUnloading || !loadSettings().running) return;
+    if (purchaseRecentlySubmitted()) return;
+    const first = cartErrorLatched == null;
+    if (first) {
+      cartErrorLatched = text.slice(0, 200);
+      cartErrorSignalId = `${frameId}-${Date.now()}`;
+    }
+    const existing = loadCartError();
+    if (!existing || existing.id !== cartErrorSignalId) {
+      const signal = {
+        id: cartErrorSignalId,
+        at: Date.now(),
+        action: "cart error -> reload",
+        text: cartErrorLatched,
+        sessionId: loadSession().sessionId,
+        frameStartedAt
+      };
+      saveCartError(signal);
+      if (first) debug(`cart error detected: ${cartErrorLatched} -> reload`);
+      else debug(`cart error signaled: ${cartErrorLatched} -> reload`);
+    }
+  }
+  function stopOnCartError() {
+    if (purchaseRecentlySubmitted()) return cartErrorLatched != null;
+    if (isOrderConfirmationPage()) return false;
+    if (!loadSettings().running) {
+      return cartErrorLatched != null || detectCartError() != null;
+    }
+    if (cartErrorLatched != null) {
+      requestCartErrorReload(cartErrorLatched);
+      return true;
+    }
+    const error = detectCartError();
+    if (!error) return false;
+    requestCartErrorReload(error);
+    return true;
+  }
+  function recoveryStoreUrl(frames) {
+    if (!isStoreCartPath(location.pathname)) return null;
+    const candidates = [];
+    if (lastStoreUrl) candidates.push(lastStoreUrl);
+    for (const frame of frames) {
+      try {
+        const host = new URL(frame.src, location.href).searchParams.get("hostUrl");
+        if (host) candidates.push(host);
+      } catch {
+      }
+    }
+    for (const candidate of candidates) {
+      try {
+        const url = new URL(candidate, location.href);
+        if (url.origin === location.origin && !isStoreCartPath(url.pathname)) return url.href;
+      } catch {
+      }
+    }
+    const locale = storeLocalePath();
+    return `${location.origin}${locale ? "/" + locale : ""}${STORE_LATEST_PATH}`;
+  }
+  function lastErrorReload() {
+    let local = null;
+    try {
+      const raw = Number(sessionStorage.getItem(ERROR_RELOAD_KEY));
+      if (Number.isFinite(raw) && raw > 0) local = raw;
+    } catch {
+    }
+    const shared = loadLastCartErrorReload();
+    if (local == null) return shared;
+    if (shared == null) return local;
+    return Math.max(local, shared);
+  }
+  function processCartErrorSignal() {
+    if (errorReloading) return true;
+    if (!isTopWindow() || !isStoreHost() || !loadSettings().running) return false;
+    let frames = checkoutFrames();
+    let signal = loadCartError();
+    if (!signal) {
+      const direct = frames.find((frame) => {
+        try {
+          return isCheckoutErrorPath(new URL(frame.src, location.href).pathname);
+        } catch {
+          return false;
+        }
+      });
+      if (!direct || purchaseRecentlySubmitted()) return false;
+      signal = {
+        id: `top-${Date.now()}`,
+        at: Date.now(),
+        action: "cart error -> reload",
+        text: "checkout error URL",
+        sessionId: loadSession().sessionId
+      };
+      saveCartError(signal);
+      debug("cart error detected: checkout error URL -> reload");
+    }
+    const current = loadSession();
+    if (signal.sessionId && current.sessionId && signal.sessionId !== current.sessionId) {
+      saveCartError(null);
+      debug("cart error signal from another session discarded");
+      return false;
+    }
+    const previousReload = lastErrorReload();
+    if (previousReload != null && signal.frameStartedAt != null && signal.frameStartedAt <= previousReload) {
+      saveCartError(null);
+      debug("stale cart error signal discarded");
+      return false;
+    }
+    if (!frames.length) return false;
+    if (purchaseRecentlySubmitted() || isOrderConfirmationPage()) return false;
+    const now = Date.now();
+    const waitMs = errorReloadWaitMs(lastErrorReload(), now);
+    if (waitMs > 0) {
+      if (cooldownLoggedFor !== signal.id) {
+        cooldownLoggedFor = signal.id;
+        debug(`cart error reload delayed: cooldown, ${Math.ceil(waitMs / 1e3)} s remaining`);
+      }
+      return true;
+    }
+    let persisted = false;
+    try {
+      sessionStorage.setItem(ERROR_RELOAD_KEY, String(now));
+      persisted = sessionStorage.getItem(ERROR_RELOAD_KEY) === String(now);
+    } catch {
+    }
+    saveLastCartErrorReload(now);
+    persisted = persisted || loadLastCartErrorReload() === now;
+    if (!persisted) {
+      if (storageErrorLoggedFor !== signal.id) {
+        storageErrorLoggedFor = signal.id;
+        debug("cart error: cannot store reload marker -> no reload");
+      }
+      return true;
+    }
+    errorReloading = true;
+    const target = recoveryStoreUrl(frames);
+    debug(`cart error -> reload: ${signal.text}`);
+    saveCartError(null);
+    frames.forEach((frame) => frame.remove());
+    frames = [];
+    sawCartIframe = false;
+    clearCartOpened();
+    clearReloadMark();
+    const fresh = loadSession();
+    if (fresh.consecutiveErrors) {
+      session = { ...fresh, consecutiveErrors: 0 };
+      saveSession(session);
+    }
+    if (target) {
+      try {
+        history.replaceState(history.state, "", target);
+        debug(`cart overlay closed; restored store URL ${target}`);
+      } catch {
+        debug("cart overlay closed; could not restore store URL");
+      }
+    } else {
+      debug("cart overlay closed");
+    }
+    debug("top-store reloading");
+    window.setTimeout(() => {
+      if (!loadSettings().running) {
+        errorReloading = false;
+        debug("cart error reload cancelled because auto mode is off");
+        return;
+      }
+      if (purchaseRecentlySubmitted()) {
+        errorReloading = false;
+        return;
+      }
+      location.reload();
+    }, 150);
+    return true;
+  }
   function handleStoreTop() {
+    if (processCartErrorSignal()) return;
     if (loadSession().purchaseClickedAt) {
       const blocker = detectVisibleBlocker();
       if (blocker) {
@@ -1767,6 +2297,9 @@
     clearReloadMark();
     debug(`header cart count=${count}`);
     const button = findHeaderCartButton();
+    if (button) {
+      if (loadCartError()) saveCartError(null);
+    }
     if (button && safeClick(button)) {
       markCartOpened();
       debug(`clicked header cart button (${count})`);
@@ -1795,6 +2328,10 @@
     const started = Date.now();
     debug(`wait start: ${label}, timeout ${timeoutMs} ms`);
     while (Date.now() - started < timeoutMs) {
+      if (stopOnCartError()) {
+        debug(`wait stopped: ${label}, cart error`);
+        return false;
+      }
       if (check()) {
         debug(`wait ok: ${label} after ${Date.now() - started} ms`);
         return true;
@@ -1811,14 +2348,21 @@
       await waitForConfirmationOrBlocker();
       return;
     }
+    if (cartErrorLatched != null) {
+      stopOnCartError();
+      return;
+    }
+    if (stopOnCartError()) return;
     const ready = await pollUntil("cart tiles and total", cartWaitMs(), () => cartReady());
+    if (stopOnCartError()) return;
     if (!ready) {
       debug(
         `cart not ready: tiles=${cartTiles().length} prices=${collectItemPriceTexts().length} total=${collectTotalText() ?? "null"}`
       );
       debug(describeTotalArea());
-      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
-      saveSession(session);
+      requestCartErrorReload(
+        `cart tiles did not load within ${cartWaitMs()} ms (tiles=${cartTiles().length})`
+      );
       return;
     }
     const itemPriceTexts = collectItemPriceTexts();
@@ -1850,6 +2394,7 @@
       return;
     }
     debug(`${t(settings.lang, "freeOk")} (${totalText})`);
+    if (stopBeforeCartClick()) return;
     const consentBefore = inspectConsentCheckboxes();
     debug(
       `consent found=${consentBefore.found} checked=${consentBefore.checked} ids=${consentBefore.ids.join(",") || "none"}`
@@ -1863,6 +2408,7 @@
     debug(
       `purchase button found=${buttonState.found} disabled=${buttonState.disabled} visible=${buttonState.visible} label="${buttonState.label}"`
     );
+    if (stopOnCartError()) return;
     if (!enabled) {
       debug("timeout: inner purchase button stayed disabled or missing after consent");
       debug(describeButtons());
@@ -1880,6 +2426,7 @@
       pauseAuto(recheck.reason);
       return;
     }
+    if (stopBeforeCartClick()) return;
     const button = findPurchaseButton();
     if (!button) {
       debug("purchase button disappeared before click");
@@ -1899,6 +2446,14 @@
     }
     debug("purchase click done");
     await waitForConfirmationOrBlocker();
+  }
+  function stopBeforeCartClick() {
+    if (stopOnCartError()) return true;
+    if (!loadSettings().running) {
+      debug("auto mode is off -> no click");
+      return true;
+    }
+    return false;
   }
   async function waitForConfirmationOrBlocker() {
     const started = Date.now();
@@ -2041,12 +2596,18 @@
         }
       });
       refreshPanel();
+      rememberStoreUrl();
       startSharedWatch(() => {
         settings = loadSettings();
+        rememberStoreUrl();
+        if (isStoreHost()) processCartErrorSignal();
         refreshPanel();
       });
       window.setInterval(() => {
-        if (isStoreHost()) {
+        rememberStoreUrl();
+        if (isStoreHost() && !errorReloading) {
+          processCartErrorSignal();
+          if (errorReloading) return;
           if (findCartIframe()) {
             sawCartIframe = true;
             markCartOpened();
@@ -2066,6 +2627,26 @@
           schedule(isTestHarness() ? 150 : 300);
         }
       });
+    }
+    if (isCartIframe() || isErrorIframe()) {
+      window.addEventListener("pagehide", () => {
+        frameUnloading = true;
+        if (!window.top || window.parent) {
+          const signal = loadCartError();
+          if (signal && signal.id === cartErrorSignalId) {
+            const last = loadLastCartErrorReload();
+            if (last != null && last >= frameStartedAt) saveCartError(null);
+          }
+        }
+      });
+      window.addEventListener("pageshow", () => {
+        frameUnloading = false;
+      });
+      window.setInterval(() => {
+        if (frameUnloading || !loadSettings().running) return;
+        if (purchaseRecentlySubmitted()) return;
+        stopOnCartError();
+      }, isTestHarness() ? 150 : 1e3);
     }
     if (settings.running) schedule(isTestHarness() ? 200 : 700);
   }

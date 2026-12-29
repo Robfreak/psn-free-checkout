@@ -1,4 +1,12 @@
 import { describeButtons, describeTotalArea } from "./dom";
+import { detectCartError } from "./cart-error-dom";
+import {
+  ERROR_RELOAD_KEY,
+  errorReloadWaitMs,
+  isCheckoutErrorPath,
+  isStoreCartPath,
+  type CartErrorSignal,
+} from "./core/cart-error";
 import { decideZeroCountReload } from "./core/cart-count";
 import { decideFreeCart } from "./core/decision";
 import { isFreshReloadMark, ZERO_RELOAD_KEY } from "./core/reload";
@@ -31,6 +39,10 @@ import { ensurePanel, renderPanel } from "./panel";
 import { CHECKOUT_HOST, STORE_HOST, STORE_LATEST_PATH } from "./selectors";
 import {
   clearCartOpened,
+  loadCartError,
+  loadLastCartErrorReload,
+  saveCartError,
+  saveLastCartErrorReload,
   loadCartOpenedAt,
   loadIframeHeartbeat,
   loadLog,
@@ -56,6 +68,15 @@ let purchaseClicked = false;
 let heartbeatTimer: number | null = null;
 let sharedWatchStarted = false;
 let sawCartIframe = false;
+let cartErrorLatched: string | null = null;
+let cartErrorSignalId: string | null = null;
+let errorReloading = false;
+let frameUnloading = false;
+const frameStartedAt = Date.now();
+let cooldownLoggedFor: string | null = null;
+let storageErrorLoggedFor: string | null = null;
+let lastStoreUrl: string | null = null;
+const frameId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 function isTopWindow(): boolean {
   try {
@@ -87,7 +108,12 @@ function isCartIframe(): boolean {
   return /\/cart\b/i.test(location.pathname) || /\/unified\/cart\b/i.test(location.pathname);
 }
 
+function isErrorIframe(): boolean {
+  return !isTopWindow() && isCheckoutHost() && isCheckoutErrorPath(location.pathname);
+}
+
 function frameRole(): string {
+  if (isErrorIframe()) return "iframe-cart-error";
   if (isCartIframe()) return "iframe-cart";
   if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) return "top-confirmation";
   if (isTopWindow() && isStoreHost()) return "top-store";
@@ -224,12 +250,17 @@ async function runCycle(): Promise<void> {
     return;
   }
 
+  if (isTopWindow() && isStoreHost()) {
+    rememberStoreUrl();
+    if (processCartErrorSignal()) return;
+  }
+
   if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) {
     handleConfirmation();
     return;
   }
 
-  if (isCartIframe()) {
+  if (isCartIframe() || isErrorIframe()) {
     await handleCartFrame();
     return;
   }
@@ -309,7 +340,230 @@ function handleZeroOrUnreadableCount(count: number | null): boolean {
   return true;
 }
 
+function rememberStoreUrl(): void {
+  if (isTopWindow() && isStoreHost() && !isStoreCartPath(location.pathname)) {
+    lastStoreUrl = location.href;
+  }
+}
+
+function checkoutFrames(): HTMLIFrameElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLIFrameElement>(
+      'iframe[src*="checkout.playstation.com"], iframe[src*="/unified/cart"]',
+    ),
+  ).filter((frame) => Boolean(frame.getAttribute("src")));
+}
+
+function purchaseRecentlySubmitted(): boolean {
+  if (purchaseClicked) return true;
+  const at = loadSession().purchaseClickedAt;
+  return at != null && Date.now() - at < confirmWaitMs();
+}
+
+/** Stop working in this iframe and tell the top store frame through the shared heartbeat channel. */
+function requestCartErrorReload(text: string): void {
+  if (frameUnloading || !loadSettings().running) return;
+  if (purchaseRecentlySubmitted()) return;
+  const first = cartErrorLatched == null;
+  if (first) {
+    cartErrorLatched = text.slice(0, 200);
+    cartErrorSignalId = `${frameId}-${Date.now()}`;
+  }
+  const existing = loadCartError();
+  if (!existing || existing.id !== cartErrorSignalId) {
+    const signal: CartErrorSignal = {
+      id: cartErrorSignalId!,
+      at: Date.now(),
+      action: "cart error -> reload",
+      text: cartErrorLatched!,
+      sessionId: loadSession().sessionId,
+      frameStartedAt,
+    };
+    saveCartError(signal);
+    if (first) debug(`cart error detected: ${cartErrorLatched} -> reload`);
+    else debug(`cart error signaled: ${cartErrorLatched} -> reload`);
+  }
+}
+
+/** True means the iframe must not click anything. */
+function stopOnCartError(): boolean {
+  if (purchaseRecentlySubmitted()) return cartErrorLatched != null;
+  if (isOrderConfirmationPage()) return false;
+  if (!loadSettings().running) {
+    // Without auto mode, never reload; still avoid clicking an errored cart.
+    return cartErrorLatched != null || detectCartError() != null;
+  }
+  if (cartErrorLatched != null) {
+    requestCartErrorReload(cartErrorLatched);
+    return true;
+  }
+  const error = detectCartError();
+  if (!error) return false;
+  requestCartErrorReload(error);
+  return true;
+}
+
+function recoveryStoreUrl(frames: HTMLIFrameElement[]): string | null {
+  if (!isStoreCartPath(location.pathname)) return null;
+  const candidates: string[] = [];
+  if (lastStoreUrl) candidates.push(lastStoreUrl);
+  for (const frame of frames) {
+    try {
+      const host = new URL(frame.src, location.href).searchParams.get("hostUrl");
+      if (host) candidates.push(host);
+    } catch {
+      /* ignore */
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const url = new URL(candidate, location.href);
+      if (url.origin === location.origin && !isStoreCartPath(url.pathname)) return url.href;
+    } catch {
+      /* ignore */
+    }
+  }
+  const locale = storeLocalePath();
+  return `${location.origin}${locale ? "/" + locale : ""}${STORE_LATEST_PATH}`;
+}
+
+function lastErrorReload(): number | null {
+  let local: number | null = null;
+  try {
+    const raw = Number(sessionStorage.getItem(ERROR_RELOAD_KEY));
+    if (Number.isFinite(raw) && raw > 0) local = raw;
+  } catch {
+    /* ignore */
+  }
+  const shared = loadLastCartErrorReload();
+  if (local == null) return shared;
+  if (shared == null) return local;
+  return Math.max(local, shared);
+}
+
+/** Top store: consume the error signal. Returns true while handling an error. */
+function processCartErrorSignal(): boolean {
+  if (errorReloading) return true;
+  if (!isTopWindow() || !isStoreHost() || !loadSettings().running) return false;
+
+  let frames = checkoutFrames();
+  let signal = loadCartError();
+  if (!signal) {
+    // The top frame can also see an iframe whose src points directly at an error page.
+    const direct = frames.find((frame) => {
+      try {
+        return isCheckoutErrorPath(new URL(frame.src, location.href).pathname);
+      } catch {
+        return false;
+      }
+    });
+    if (!direct || purchaseRecentlySubmitted()) return false;
+    signal = {
+      id: `top-${Date.now()}`,
+      at: Date.now(),
+      action: "cart error -> reload",
+      text: "checkout error URL",
+      sessionId: loadSession().sessionId,
+    };
+    saveCartError(signal);
+    debug("cart error detected: checkout error URL -> reload");
+  }
+
+  const current = loadSession();
+  if (signal.sessionId && current.sessionId && signal.sessionId !== current.sessionId) {
+    saveCartError(null);
+    debug("cart error signal from another session discarded");
+    return false;
+  }
+
+  // An iframe that was already replaced must not trigger another reload in the new page.
+  const previousReload = lastErrorReload();
+  if (
+    previousReload != null &&
+    signal.frameStartedAt != null &&
+    signal.frameStartedAt <= previousReload
+  ) {
+    saveCartError(null);
+    debug("stale cart error signal discarded");
+    return false;
+  }
+
+  // Only the tab that actually shows a checkout overlay handles the signal.
+  if (!frames.length) return false;
+
+  if (purchaseRecentlySubmitted() || isOrderConfirmationPage()) return false;
+
+  const now = Date.now();
+  const waitMs = errorReloadWaitMs(lastErrorReload(), now);
+  if (waitMs > 0) {
+    if (cooldownLoggedFor !== signal.id) {
+      cooldownLoggedFor = signal.id;
+      debug(`cart error reload delayed: cooldown, ${Math.ceil(waitMs / 1000)} s remaining`);
+    }
+    return true;
+  }
+
+  let persisted = false;
+  try {
+    sessionStorage.setItem(ERROR_RELOAD_KEY, String(now));
+    persisted = sessionStorage.getItem(ERROR_RELOAD_KEY) === String(now);
+  } catch {
+    /* shared storage is the fallback */
+  }
+  saveLastCartErrorReload(now);
+  persisted = persisted || loadLastCartErrorReload() === now;
+  if (!persisted) {
+    if (storageErrorLoggedFor !== signal.id) {
+      storageErrorLoggedFor = signal.id;
+      debug("cart error: cannot store reload marker -> no reload");
+    }
+    return true;
+  }
+
+  errorReloading = true;
+  const target = recoveryStoreUrl(frames);
+  debug(`cart error -> reload: ${signal.text}`);
+  saveCartError(null);
+  frames.forEach((frame) => frame.remove());
+  frames = [];
+  sawCartIframe = false;
+  clearCartOpened();
+  // The false-zero check starts fresh on the new page; use its own separate marker.
+  clearReloadMark();
+  const fresh = loadSession();
+  if (fresh.consecutiveErrors) {
+    session = { ...fresh, consecutiveErrors: 0 };
+    saveSession(session);
+  }
+  if (target) {
+    try {
+      history.replaceState(history.state, "", target);
+      debug(`cart overlay closed; restored store URL ${target}`);
+    } catch {
+      debug("cart overlay closed; could not restore store URL");
+    }
+  } else {
+    debug("cart overlay closed");
+  }
+  debug("top-store reloading");
+  window.setTimeout(() => {
+    if (!loadSettings().running) {
+      errorReloading = false;
+      debug("cart error reload cancelled because auto mode is off");
+      return;
+    }
+    if (purchaseRecentlySubmitted()) {
+      errorReloading = false;
+      return;
+    }
+    location.reload();
+  }, 150);
+  return true;
+}
+
 function handleStoreTop(): void {
+  if (processCartErrorSignal()) return;
+
   if (loadSession().purchaseClickedAt) {
     const blocker = detectVisibleBlocker();
     if (blocker) {
@@ -354,6 +608,10 @@ function handleStoreTop(): void {
   debug(`header cart count=${count}`);
 
   const button = findHeaderCartButton();
+  if (button) {
+    // No overlay is open here, so any remaining error signal is stale.
+    if (loadCartError()) saveCartError(null);
+  }
   if (button && safeClick(button)) {
     markCartOpened();
     debug(`clicked header cart button (${count})`);
@@ -386,6 +644,10 @@ async function pollUntil(label: string, timeoutMs: number, check: () => boolean)
   const started = Date.now();
   debug(`wait start: ${label}, timeout ${timeoutMs} ms`);
   while (Date.now() - started < timeoutMs) {
+    if (stopOnCartError()) {
+      debug(`wait stopped: ${label}, cart error`);
+      return false;
+    }
     if (check()) {
       debug(`wait ok: ${label} after ${Date.now() - started} ms`);
       return true;
@@ -404,15 +666,22 @@ async function handleCartFrame(): Promise<void> {
     await waitForConfirmationOrBlocker();
     return;
   }
+  if (cartErrorLatched != null) {
+    stopOnCartError();
+    return;
+  }
+  if (stopOnCartError()) return;
 
   const ready = await pollUntil("cart tiles and total", cartWaitMs(), () => cartReady());
+  if (stopOnCartError()) return;
   if (!ready) {
     debug(
       `cart not ready: tiles=${cartTiles().length} prices=${collectItemPriceTexts().length} total=${collectTotalText() ?? "null"}`,
     );
     debug(describeTotalArea());
-    session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
-    saveSession(session);
+    requestCartErrorReload(
+      `cart tiles did not load within ${cartWaitMs()} ms (tiles=${cartTiles().length})`,
+    );
     return;
   }
 
@@ -448,6 +717,7 @@ async function handleCartFrame(): Promise<void> {
   }
 
   debug(`${t(settings.lang, "freeOk")} (${totalText})`);
+  if (stopBeforeCartClick()) return;
 
   const consentBefore = inspectConsentCheckboxes();
   debug(
@@ -463,6 +733,7 @@ async function handleCartFrame(): Promise<void> {
   debug(
     `purchase button found=${buttonState.found} disabled=${buttonState.disabled} visible=${buttonState.visible} label="${buttonState.label}"`,
   );
+  if (stopOnCartError()) return;
   if (!enabled) {
     debug("timeout: inner purchase button stayed disabled or missing after consent");
     debug(describeButtons());
@@ -482,6 +753,7 @@ async function handleCartFrame(): Promise<void> {
     return;
   }
 
+  if (stopBeforeCartClick()) return;
   const button = findPurchaseButton();
   if (!button) {
     debug("purchase button disappeared before click");
@@ -502,6 +774,15 @@ async function handleCartFrame(): Promise<void> {
   }
   debug("purchase click done");
   await waitForConfirmationOrBlocker();
+}
+
+function stopBeforeCartClick(): boolean {
+  if (stopOnCartError()) return true;
+  if (!loadSettings().running) {
+    debug("auto mode is off -> no click");
+    return true;
+  }
+  return false;
 }
 
 async function waitForConfirmationOrBlocker(): Promise<void> {
@@ -664,12 +945,18 @@ export function boot(): void {
       },
     });
     refreshPanel();
+    rememberStoreUrl();
     startSharedWatch(() => {
       settings = loadSettings();
+      rememberStoreUrl();
+      if (isStoreHost()) processCartErrorSignal();
       refreshPanel();
     });
     window.setInterval(() => {
-      if (isStoreHost()) {
+      rememberStoreUrl();
+      if (isStoreHost() && !errorReloading) {
+        processCartErrorSignal();
+        if (errorReloading) return;
         if (findCartIframe()) {
           sawCartIframe = true;
           markCartOpened();
@@ -690,6 +977,28 @@ export function boot(): void {
         schedule(isTestHarness() ? 150 : 300);
       }
     });
+  }
+
+  if (isCartIframe() || isErrorIframe()) {
+    window.addEventListener("pagehide", () => {
+      frameUnloading = true;
+      if (!window.top || window.parent) {
+        const signal = loadCartError();
+        if (signal && signal.id === cartErrorSignalId) {
+          // Keep the signal unless the top store already consumed it and started reloading.
+          const last = loadLastCartErrorReload();
+          if (last != null && last >= frameStartedAt) saveCartError(null);
+        }
+      }
+    });
+    window.addEventListener("pageshow", () => {
+      frameUnloading = false;
+    });
+    window.setInterval(() => {
+      if (frameUnloading || !loadSettings().running) return;
+      if (purchaseRecentlySubmitted()) return;
+      stopOnCartError();
+    }, isTestHarness() ? 150 : 1000);
   }
 
   if (settings.running) schedule(isTestHarness() ? 200 : 700);

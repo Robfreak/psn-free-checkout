@@ -18,6 +18,11 @@ const STRINGS = {
     copyToken: "Token kopieren",
     tokenCopied: "pdccws_p in die Zwischenablage kopiert",
     tokenMissing: "pdccws_p nicht gefunden — bitte bei PlayStation eingeloggt sein",
+    tokenHttpOnly:
+      "Hinweis: pdccws_p ist meist httpOnly. Dafür brauchst du Tampermonkey Beta, oder füg den Wert aus den Entwicklertools ein.",
+    tokenPastePrompt:
+      "pdccws_p nicht lesbar. Wert aus DevTools (Application → Cookies → www.playstation.com → pdccws_p) einfügen:",
+    tokenPasteCopied: "Eingefügten pdccws_p in die Zwischenablage kopiert",
     langToggle: "EN",
     idle: "Aus — Auto-Modus startet erst nach Start",
     running: "Läuft",
@@ -54,6 +59,11 @@ const STRINGS = {
     copyToken: "Copy token",
     tokenCopied: "pdccws_p copied to clipboard",
     tokenMissing: "pdccws_p not found — please be signed in to PlayStation",
+    tokenHttpOnly:
+      "Note: pdccws_p is usually httpOnly. You need Tampermonkey Beta, or paste the value from DevTools.",
+    tokenPastePrompt:
+      "pdccws_p unreadable. Paste the value from DevTools (Application → Cookies → www.playstation.com → pdccws_p):",
+    tokenPasteCopied: "Pasted pdccws_p copied to clipboard",
     langToggle: "DE",
     idle: "Off — auto mode stays off until Start",
     running: "Running",

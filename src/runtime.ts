@@ -949,16 +949,21 @@ function pickPdccws(cookies: any): string | null {
   return null;
 }
 
+function cookieNames(cookies: any[] | null): string {
+  if (!cookies || !cookies.length) return "(none)";
+  return cookies
+    .slice(0, 40)
+    .map((c) => {
+      const name = c?.name || "?";
+      const http = c?.httpOnly ? "H" : "-";
+      return `${name}[${http}]`;
+    })
+    .join(",");
+}
+
 async function gmCookieList(details: Record<string, string>): Promise<any[] | null> {
   const g = globalThis as any;
-  try {
-    if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
-      const cookies = await g.GM.cookie.list(details);
-      return Array.isArray(cookies) ? cookies : null;
-    }
-  } catch (error) {
-    debug(`GM.cookie.list failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
+  // Prefer the classic callback API: it is what working PlayStation cookie scripts use.
   if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
     return await new Promise<any[] | null>((resolve) => {
       try {
@@ -976,6 +981,14 @@ async function gmCookieList(details: Record<string, string>): Promise<any[] | nu
       }
     });
   }
+  try {
+    if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
+      const cookies = await g.GM.cookie.list(details);
+      return Array.isArray(cookies) ? cookies : null;
+    }
+  } catch (error) {
+    debug(`GM.cookie.list failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return null;
 }
 
@@ -983,34 +996,52 @@ async function gmCookieList(details: Record<string, string>): Promise<any[] | nu
 async function readPdccwsToken(): Promise<{ token: string | null; how: string }> {
   const g = globalThis as any;
   const hasGmCookie = Boolean(
-    (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") ||
-      (g.GM_cookie && typeof g.GM_cookie.list === "function"),
+    (g.GM_cookie && typeof g.GM_cookie.list === "function") ||
+      (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function"),
   );
   if (!hasGmCookie) {
     debug("token: no GM_cookie API (Tampermonkey Cookie-Zugriff nötig)");
   }
 
+  // Same targets as working PlayStation cookie exporters. pdccws_p lives on www.playstation.com.
   const queries: Record<string, string>[] = [
-    { name: "pdccws_p", url: location.href },
+    { url: "https://www.playstation.com/" },
+    { url: "https://playstation.com/" },
+    { url: "https://store.playstation.com/" },
+    { url: "https://web.np.playstation.com/" },
+    { url: "https://io.playstation.com/" },
+    { url: "https://ca.account.sony.com/" },
+    { url: location.href },
+    { domain: "playstation.com" },
+    { domain: ".playstation.com" },
+    { domain: "www.playstation.com" },
+    { domain: "ca.account.sony.com" },
+    { name: "pdccws_p", url: "https://www.playstation.com/" },
     { name: "pdccws_p", domain: ".playstation.com" },
     { name: "pdccws_p", domain: "playstation.com" },
     { name: "pdccws_p" },
-    { domain: ".playstation.com" },
-    { url: "https://store.playstation.com/" },
-    { url: "https://www.playstation.com/" },
   ];
 
+  let anyCookies = 0;
+  const seenNames = new Set<string>();
   for (const details of queries) {
     const cookies = await gmCookieList(details);
     if (!cookies) continue;
+    anyCookies += cookies.length;
+    for (const c of cookies) if (c?.name) seenNames.add(String(c.name));
     const token = pickPdccws(cookies);
     if (token) {
+      const http = cookies.find((c) => c?.name === "pdccws_p")?.httpOnly;
       return {
         token,
-        how: `GM_cookie ${JSON.stringify(details)} len=${token.length}`,
+        how: `GM_cookie ${JSON.stringify(details)} len=${token.length} httpOnly=${http === true}`,
       };
     }
   }
+
+  debug(
+    `token: GM_cookie scanned ${queries.length} targets, ${anyCookies} cookies, names=${[...seenNames].slice(0, 30).join(",") || "(empty)"}`,
+  );
 
   const match = document.cookie.match(/(?:^|;\s*)pdccws_p=([^;]+)/);
   if (match) {
@@ -1021,7 +1052,14 @@ async function readPdccwsToken(): Promise<{ token: string | null; how: string }>
       if (match[1]) return { token: match[1], how: `document.cookie raw len=${match[1].length}` };
     }
   }
-  return { token: null, how: hasGmCookie ? "GM_cookie empty" : "no API" };
+  return {
+    token: null,
+    how: hasGmCookie
+      ? anyCookies
+        ? "GM_cookie has cookies but no pdccws_p (often httpOnly needs Tampermonkey Beta)"
+        : "GM_cookie empty (often httpOnly needs Tampermonkey Beta, or open www.playstation.com signed in)"
+      : "no API",
+  };
 }
 
 function writeClipboard(text: string): boolean {
@@ -1072,26 +1110,40 @@ async function copyToken(): Promise<void> {
   const lang = loadSettings().lang;
   debug("token: reading pdccws_p …");
   const { token, how } = await readPdccwsToken();
-  if (!token) {
-    debug(`${t(lang, "tokenMissing")} (${how})`);
-    return;
-  }
-  debug(`token: found (${how})`);
-  const g = globalThis as any;
-  try {
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      await navigator.clipboard.writeText(token);
+  if (token) {
+    debug(`token: found (${how})`);
+    try {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        await navigator.clipboard.writeText(token);
+        debug(t(lang, "tokenCopied"));
+        return;
+      }
+    } catch (error) {
+      debug(`clipboard API failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (writeClipboard(token)) {
       debug(t(lang, "tokenCopied"));
       return;
     }
-  } catch (error) {
-    debug(`clipboard API failed: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  if (writeClipboard(token)) {
-    debug(t(lang, "tokenCopied"));
+    debug("token copy failed — Zwischenablage blockiert");
     return;
   }
-  debug("token copy failed — Zwischenablage blockiert");
+
+  debug(`${t(lang, "tokenMissing")} (${how})`);
+  debug(t(lang, "tokenHttpOnly"));
+  const pasted = window.prompt(t(lang, "tokenPastePrompt"), "");
+  if (!pasted || !pasted.trim()) return;
+  const value = pasted.trim();
+  if (writeClipboard(value)) {
+    debug(t(lang, "tokenPasteCopied"));
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(value);
+    debug(t(lang, "tokenPasteCopied"));
+  } catch {
+    debug("token copy failed — Zwischenablage blockiert");
+  }
 }
 
 function startSharedWatch(onChange: () => void): void {

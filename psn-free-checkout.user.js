@@ -2,13 +2,17 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.8
+// @version      1.4.9
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
 // @match        https://store.playstation.com/*
-// @match        https://*.playstation.com/*
 // @match        https://checkout.playstation.com/*
+// @match        https://*.playstation.com/*
+// @match        https://playstation.com/*
+// @match        https://www.playstation.com/*
+// @match        https://ca.account.sony.com/*
+// @match        https://*.sony.com/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_notification
@@ -1455,6 +1459,9 @@
       copyToken: "Token kopieren",
       tokenCopied: "pdccws_p in die Zwischenablage kopiert",
       tokenMissing: "pdccws_p nicht gefunden \u2014 bitte bei PlayStation eingeloggt sein",
+      tokenHttpOnly: "Hinweis: pdccws_p ist meist httpOnly. Daf\xFCr brauchst du Tampermonkey Beta, oder f\xFCg den Wert aus den Entwicklertools ein.",
+      tokenPastePrompt: "pdccws_p nicht lesbar. Wert aus DevTools (Application \u2192 Cookies \u2192 www.playstation.com \u2192 pdccws_p) einf\xFCgen:",
+      tokenPasteCopied: "Eingef\xFCgten pdccws_p in die Zwischenablage kopiert",
       langToggle: "EN",
       idle: "Aus \u2014 Auto-Modus startet erst nach Start",
       running: "L\xE4uft",
@@ -1490,6 +1497,9 @@
       copyToken: "Copy token",
       tokenCopied: "pdccws_p copied to clipboard",
       tokenMissing: "pdccws_p not found \u2014 please be signed in to PlayStation",
+      tokenHttpOnly: "Note: pdccws_p is usually httpOnly. You need Tampermonkey Beta, or paste the value from DevTools.",
+      tokenPastePrompt: "pdccws_p unreadable. Paste the value from DevTools (Application \u2192 Cookies \u2192 www.playstation.com \u2192 pdccws_p):",
+      tokenPasteCopied: "Pasted pdccws_p copied to clipboard",
       langToggle: "DE",
       idle: "Off \u2014 auto mode stays off until Start",
       running: "Running",
@@ -2622,14 +2632,6 @@
   }
   async function gmCookieList(details) {
     const g = globalThis;
-    try {
-      if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
-        const cookies = await g.GM.cookie.list(details);
-        return Array.isArray(cookies) ? cookies : null;
-      }
-    } catch (error) {
-      debug(`GM.cookie.list failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
     if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
       return await new Promise((resolve) => {
         try {
@@ -2647,36 +2649,60 @@
         }
       });
     }
+    try {
+      if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
+        const cookies = await g.GM.cookie.list(details);
+        return Array.isArray(cookies) ? cookies : null;
+      }
+    } catch (error) {
+      debug(`GM.cookie.list failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
     return null;
   }
   async function readPdccwsToken() {
     const g = globalThis;
     const hasGmCookie = Boolean(
-      g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function" || g.GM_cookie && typeof g.GM_cookie.list === "function"
+      g.GM_cookie && typeof g.GM_cookie.list === "function" || g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function"
     );
     if (!hasGmCookie) {
       debug("token: no GM_cookie API (Tampermonkey Cookie-Zugriff n\xF6tig)");
     }
     const queries = [
-      { name: "pdccws_p", url: location.href },
+      { url: "https://www.playstation.com/" },
+      { url: "https://playstation.com/" },
+      { url: "https://store.playstation.com/" },
+      { url: "https://web.np.playstation.com/" },
+      { url: "https://io.playstation.com/" },
+      { url: "https://ca.account.sony.com/" },
+      { url: location.href },
+      { domain: "playstation.com" },
+      { domain: ".playstation.com" },
+      { domain: "www.playstation.com" },
+      { domain: "ca.account.sony.com" },
+      { name: "pdccws_p", url: "https://www.playstation.com/" },
       { name: "pdccws_p", domain: ".playstation.com" },
       { name: "pdccws_p", domain: "playstation.com" },
-      { name: "pdccws_p" },
-      { domain: ".playstation.com" },
-      { url: "https://store.playstation.com/" },
-      { url: "https://www.playstation.com/" }
+      { name: "pdccws_p" }
     ];
+    let anyCookies = 0;
+    const seenNames = /* @__PURE__ */ new Set();
     for (const details of queries) {
       const cookies = await gmCookieList(details);
       if (!cookies) continue;
+      anyCookies += cookies.length;
+      for (const c of cookies) if (c?.name) seenNames.add(String(c.name));
       const token = pickPdccws(cookies);
       if (token) {
+        const http = cookies.find((c) => c?.name === "pdccws_p")?.httpOnly;
         return {
           token,
-          how: `GM_cookie ${JSON.stringify(details)} len=${token.length}`
+          how: `GM_cookie ${JSON.stringify(details)} len=${token.length} httpOnly=${http === true}`
         };
       }
     }
+    debug(
+      `token: GM_cookie scanned ${queries.length} targets, ${anyCookies} cookies, names=${[...seenNames].slice(0, 30).join(",") || "(empty)"}`
+    );
     const match = document.cookie.match(/(?:^|;\s*)pdccws_p=([^;]+)/);
     if (match) {
       try {
@@ -2686,7 +2712,10 @@
         if (match[1]) return { token: match[1], how: `document.cookie raw len=${match[1].length}` };
       }
     }
-    return { token: null, how: hasGmCookie ? "GM_cookie empty" : "no API" };
+    return {
+      token: null,
+      how: hasGmCookie ? anyCookies ? "GM_cookie has cookies but no pdccws_p (often httpOnly needs Tampermonkey Beta)" : "GM_cookie empty (often httpOnly needs Tampermonkey Beta, or open www.playstation.com signed in)" : "no API"
+    };
   }
   function writeClipboard(text) {
     const g = globalThis;
@@ -2731,26 +2760,39 @@
     const lang = loadSettings().lang;
     debug("token: reading pdccws_p \u2026");
     const { token, how } = await readPdccwsToken();
-    if (!token) {
-      debug(`${t(lang, "tokenMissing")} (${how})`);
-      return;
-    }
-    debug(`token: found (${how})`);
-    const g = globalThis;
-    try {
-      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-        await navigator.clipboard.writeText(token);
+    if (token) {
+      debug(`token: found (${how})`);
+      try {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          await navigator.clipboard.writeText(token);
+          debug(t(lang, "tokenCopied"));
+          return;
+        }
+      } catch (error) {
+        debug(`clipboard API failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      if (writeClipboard(token)) {
         debug(t(lang, "tokenCopied"));
         return;
       }
-    } catch (error) {
-      debug(`clipboard API failed: ${error instanceof Error ? error.message : String(error)}`);
-    }
-    if (writeClipboard(token)) {
-      debug(t(lang, "tokenCopied"));
+      debug("token copy failed \u2014 Zwischenablage blockiert");
       return;
     }
-    debug("token copy failed \u2014 Zwischenablage blockiert");
+    debug(`${t(lang, "tokenMissing")} (${how})`);
+    debug(t(lang, "tokenHttpOnly"));
+    const pasted = window.prompt(t(lang, "tokenPastePrompt"), "");
+    if (!pasted || !pasted.trim()) return;
+    const value = pasted.trim();
+    if (writeClipboard(value)) {
+      debug(t(lang, "tokenPasteCopied"));
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(value);
+      debug(t(lang, "tokenPasteCopied"));
+    } catch {
+      debug("token copy failed \u2014 Zwischenablage blockiert");
+    }
   }
   function startSharedWatch(onChange) {
     if (sharedWatchStarted) return;

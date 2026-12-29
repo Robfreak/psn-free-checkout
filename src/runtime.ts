@@ -133,6 +133,11 @@ function confirmWaitMs(): number {
   return isTestHarness() ? 4000 : 20_000;
 }
 
+/** A cart overlay open this long without checkout or confirmation counts as stuck. */
+function cartStuckMs(): number {
+  return isTestHarness() ? 6000 : 45_000;
+}
+
 function heartbeatTimeoutMs(): number {
   return isTestHarness() ? 3000 : IFRAME_HEARTBEAT_TIMEOUT_MS;
 }
@@ -973,7 +978,24 @@ export function boot(): void {
         if (errorReloading) return;
         if (findCartIframe()) {
           sawCartIframe = true;
-          markCartOpened();
+          const openedAt = markCartOpened();
+          if (
+            loadSettings().running &&
+            !purchaseRecentlySubmitted() &&
+            !loadCartError() &&
+            Date.now() - openedAt > cartStuckMs()
+          ) {
+            debug(`cart open for ${Math.round((Date.now() - openedAt) / 1000)} s without result -> reload`);
+            saveCartError({
+              id: `stuck-${Date.now()}`,
+              at: Date.now(),
+              action: "cart error -> reload",
+              text: "cart stuck",
+              sessionId: loadSession().sessionId,
+            });
+            processCartErrorSignal();
+            if (errorReloading) return;
+          }
         } else if (sawCartIframe) {
           sawCartIframe = false;
           clearCartOpened();

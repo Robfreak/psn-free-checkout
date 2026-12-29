@@ -135,7 +135,7 @@ function confirmWaitMs(): number {
 
 /** A cart overlay open this long without checkout or confirmation counts as stuck. */
 function cartStuckMs(): number {
-  return isTestHarness() ? 6000 : 45_000;
+  return isTestHarness() ? 2500 : 25_000;
 }
 
 function heartbeatTimeoutMs(): number {
@@ -447,6 +447,37 @@ function lastErrorReload(): number | null {
 }
 
 /** Top store: consume the error signal. Returns true while handling an error. */
+
+/** Open cart with no progress for too long -> tell top frame to reload. */
+function requestStuckReload(reason: string): void {
+  if (!loadSettings().running || purchaseRecentlySubmitted() || errorReloading) return;
+  if (loadCartError()) {
+    processCartErrorSignal();
+    return;
+  }
+  const openedAt = loadCartOpenedAt() ?? Date.now();
+  debug(`${reason} (open ${Math.round((Date.now() - openedAt) / 1000)} s) -> reload`);
+  // No frameStartedAt: stuck is decided by the top store, and the page boot time
+  // must not make a later stuck signal look older than the last reload marker.
+  saveCartError({
+    id: `stuck-${Date.now()}`,
+    at: Date.now(),
+    action: "cart error -> reload",
+    text: reason,
+    sessionId: loadSession().sessionId,
+  });
+  processCartErrorSignal();
+}
+
+function maybeReloadStuckCart(extraReason?: string): boolean {
+  if (!loadSettings().running || purchaseRecentlySubmitted() || errorReloading) return false;
+  const openedAt = loadCartOpenedAt();
+  if (openedAt == null) return false;
+  if (Date.now() - openedAt <= cartStuckMs()) return false;
+  requestStuckReload(extraReason || "cart stuck");
+  return errorReloading || loadCartError() != null;
+}
+
 function processCartErrorSignal(): boolean {
   if (errorReloading) return true;
   if (!isTopWindow() || !isStoreHost() || !loadSettings().running) return false;
@@ -589,7 +620,16 @@ function handleStoreTop(): void {
       heartbeatTimeoutMs(),
     );
     debug(`cart iframe already open, heartbeat=${state}`);
-    if (state === "missing") debug(t(settings.lang, "iframeMissing"));
+    if (state === "missing") {
+      debug(t(settings.lang, "iframeMissing"));
+      requestStuckReload("cart iframe heartbeat missing");
+      refreshPanel();
+      return;
+    }
+    if (maybeReloadStuckCart("cart open without progress")) {
+      refreshPanel();
+      return;
+    }
     refreshPanel();
     return;
   }
@@ -743,6 +783,7 @@ async function handleCartFrame(): Promise<void> {
     debug("timeout: inner purchase button stayed disabled or missing after consent");
     debug(describeButtons());
     debug(describeTotalArea());
+    requestCartErrorReload("purchase button stuck after consent");
     return;
   }
 
@@ -1133,24 +1174,8 @@ export function boot(): void {
         if (errorReloading) return;
         if (findCartIframe()) {
           sawCartIframe = true;
-          const openedAt = markCartOpened();
-          if (
-            loadSettings().running &&
-            !purchaseRecentlySubmitted() &&
-            !loadCartError() &&
-            Date.now() - openedAt > cartStuckMs()
-          ) {
-            debug(`cart open for ${Math.round((Date.now() - openedAt) / 1000)} s without result -> reload`);
-            saveCartError({
-              id: `stuck-${Date.now()}`,
-              at: Date.now(),
-              action: "cart error -> reload",
-              text: "cart stuck",
-              sessionId: loadSession().sessionId,
-            });
-            processCartErrorSignal();
-            if (errorReloading) return;
-          }
+          markCartOpened();
+          if (maybeReloadStuckCart("cart open without progress")) return;
         } else if (sawCartIframe) {
           sawCartIframe = false;
           clearCartOpened();

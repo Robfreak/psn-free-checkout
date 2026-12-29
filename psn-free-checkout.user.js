@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.7
+// @version      1.4.8
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -1925,7 +1925,7 @@
     return isTestHarness() ? 4e3 : 2e4;
   }
   function cartStuckMs() {
-    return isTestHarness() ? 6e3 : 45e3;
+    return isTestHarness() ? 2500 : 25e3;
   }
   function heartbeatTimeoutMs() {
     return isTestHarness() ? 3e3 : IFRAME_HEARTBEAT_TIMEOUT_MS;
@@ -2180,6 +2180,31 @@
     if (shared == null) return local;
     return Math.max(local, shared);
   }
+  function requestStuckReload(reason) {
+    if (!loadSettings().running || purchaseRecentlySubmitted() || errorReloading) return;
+    if (loadCartError()) {
+      processCartErrorSignal();
+      return;
+    }
+    const openedAt = loadCartOpenedAt() ?? Date.now();
+    debug(`${reason} (open ${Math.round((Date.now() - openedAt) / 1e3)} s) -> reload`);
+    saveCartError({
+      id: `stuck-${Date.now()}`,
+      at: Date.now(),
+      action: "cart error -> reload",
+      text: reason,
+      sessionId: loadSession().sessionId
+    });
+    processCartErrorSignal();
+  }
+  function maybeReloadStuckCart(extraReason) {
+    if (!loadSettings().running || purchaseRecentlySubmitted() || errorReloading) return false;
+    const openedAt = loadCartOpenedAt();
+    if (openedAt == null) return false;
+    if (Date.now() - openedAt <= cartStuckMs()) return false;
+    requestStuckReload(extraReason || "cart stuck");
+    return errorReloading || loadCartError() != null;
+  }
   function processCartErrorSignal() {
     if (errorReloading) return true;
     if (!isTopWindow() || !isStoreHost() || !loadSettings().running) return false;
@@ -2302,7 +2327,16 @@
         heartbeatTimeoutMs()
       );
       debug(`cart iframe already open, heartbeat=${state}`);
-      if (state === "missing") debug(t(settings.lang, "iframeMissing"));
+      if (state === "missing") {
+        debug(t(settings.lang, "iframeMissing"));
+        requestStuckReload("cart iframe heartbeat missing");
+        refreshPanel();
+        return;
+      }
+      if (maybeReloadStuckCart("cart open without progress")) {
+        refreshPanel();
+        return;
+      }
       refreshPanel();
       return;
     }
@@ -2439,6 +2473,7 @@
       debug("timeout: inner purchase button stayed disabled or missing after consent");
       debug(describeButtons());
       debug(describeTotalArea());
+      requestCartErrorReload("purchase button stuck after consent");
       return;
     }
     const recheck = decideFreeCart({
@@ -2789,19 +2824,8 @@
           if (errorReloading) return;
           if (findCartIframe()) {
             sawCartIframe = true;
-            const openedAt = markCartOpened();
-            if (loadSettings().running && !purchaseRecentlySubmitted() && !loadCartError() && Date.now() - openedAt > cartStuckMs()) {
-              debug(`cart open for ${Math.round((Date.now() - openedAt) / 1e3)} s without result -> reload`);
-              saveCartError({
-                id: `stuck-${Date.now()}`,
-                at: Date.now(),
-                action: "cart error -> reload",
-                text: "cart stuck",
-                sessionId: loadSession().sessionId
-              });
-              processCartErrorSignal();
-              if (errorReloading) return;
-            }
+            markCartOpened();
+            if (maybeReloadStuckCart("cart open without progress")) return;
           } else if (sawCartIframe) {
             sawCartIframe = false;
             clearCartOpened();

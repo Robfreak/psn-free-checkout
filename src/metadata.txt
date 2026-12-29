@@ -1,0 +1,24 @@
+// ==UserScript==
+// @name         PSN Free Checkout
+// @name:de      PSN Gratis-Checkout
+// @namespace    https://github.com/Robfreak/psn-free-checkout
+// @version      1.0.0
+// @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
+// @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
+// @author       Robfreak
+// @match        https://store.playstation.com/*
+// @match        https://checkout.playstation.com/*
+// @match        http://localhost/*
+// @match        http://127.0.0.1/*
+// @grant        GM_getValue
+// @grant        GM_setValue
+// @grant        GM_notification
+// @grant        GM.getValue
+// @grant        GM.setValue
+// @grant        GM.notification
+// @run-at       document-idle
+// @connect      none
+// @downloadURL  https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
+// @updateURL    https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
+// ==/UserScript==
+

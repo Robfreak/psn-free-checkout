@@ -1,0 +1,19 @@
+{
+  "name": "psn-free-checkout",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tampermonkey/Violentmonkey userscript that completes PlayStation Store checkout only when the cart is entirely free.",
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "vitest run",
+    "test:e2e": "node scripts/e2e-mock.mjs",
+    "check": "npm test && npm run build && npm run test:e2e"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright": "^1.49.0",
+    "typescript": "^5.7.0",
+    "vitest": "^2.1.0"
+  }
+}

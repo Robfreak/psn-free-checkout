@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Mock Warenkorb — kostenlos</title>
+  <link rel="stylesheet" href="./cart.css">
+</head>
+<body>
+  <header>
+    <h1>Dein Einkaufswagen</h1>
+    <p class="note">Lokale Attrappe für den Gratis-Checkout. Kein PlayStation-Konto.</p>
+  </header>
+  <main>
+    <div data-testid="unified-cart-items-list">
+      <article class="cart-item" data-testid="unified-cart-item-tile">
+        <div data-testid="item-tile-name-text">Beispiel-Avatar</div>
+        <div data-testid="item-price">Kostenlos</div>
+      </article>
+      <article class="cart-item" data-testid="unified-cart-item-tile">
+        <div data-testid="item-tile-name-text">Beispielspiel</div>
+        <div data-testid="item-price">0,00 €</div>
+      </article>
+    </div>
+    <div class="total-row">
+      <span>Gesamtbetrag heute</span>
+      <span class="total-price" data-testid="order-total">0,00 €</span>
+    </div>
+    <button class="confirm-purchase__button primary-button" type="button" id="confirm">
+      Kauf bestätigen
+    </button>
+    <p id="result" data-clicked="0">Noch nicht bestätigt</p>
+  </main>
+  <script>
+    const result = document.getElementById("result");
+    document.getElementById("confirm").addEventListener("click", () => {
+      result.dataset.clicked = "1";
+      result.textContent = "Kauf bestätigen geklickt";
+      document.querySelector("h1").textContent = "Vielen Dank";
+      const done = document.createElement("p");
+      done.id = "done";
+      done.dataset.thankyou = "1";
+      done.textContent = "Bestellung erhalten";
+      document.querySelector("main").appendChild(done);
+    });
+  </script>
+</body>
+</html>

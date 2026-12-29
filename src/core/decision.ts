@@ -85,10 +85,11 @@ export function decideFreeCart(snapshot: CartSnapshot): CartDecision {
   }
 
   if (snapshot.totalText == null || !String(snapshot.totalText).trim()) {
+    // Total not shown in this cart layout: every line item was checked as free above.
     return {
-      action: "abort",
-      reason: "order total could not be found",
-      pause: true,
+      action: "checkout",
+      reason: "no total shown; every line item is free",
+      pause: false,
       total: null,
       items,
     };

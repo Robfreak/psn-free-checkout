@@ -90,7 +90,7 @@ export function collectItemPriceTexts(): string[] {
     const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
     const itemPrice = tile.querySelector('[data-testid="item-price"]');
     const chosen = visibleText(finalPrice) || visibleText(itemPrice);
-    if (chosen) prices.push(chosen);
+    prices.push(chosen); // empty text -> unparseable -> abort (a tile without a price never passes)
     // If both nodes exist and disagree, keep the second text so a paid amount cannot hide.
     const other = visibleText(itemPrice);
     if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
@@ -102,6 +102,26 @@ export function collectCartItemText(): string {
   return cartTiles()
     .map((tile) => visibleText(tile))
     .join(" ");
+}
+
+
+const PRICE_TOKEN = /(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[€$£]\s?\d[\d.,]*|-?\d[\d.,]*\s?(€|eur|\$|£))/i;
+
+function ownText(el: Element): string {
+  let t = "";
+  el.childNodes.forEach((n) => {
+    if (n.nodeType === 3) t += n.textContent || "";
+  });
+  return t.replace(/\s+/g, " ").trim();
+}
+
+function allElementsDeep(root: ParentNode = document, out: Element[] = []): Element[] {
+  root.querySelectorAll("*").forEach((el) => {
+    out.push(el);
+    const sr = (el as HTMLElement).shadowRoot;
+    if (sr) allElementsDeep(sr, out);
+  });
+  return out;
 }
 
 /** Total comes only from payment-summary-total-line, never from the wallet line. */
@@ -131,20 +151,49 @@ export function collectTotalText(): string | null {
     const text = visibleText(value);
     if (text) return text;
   }
+  // 4) Text-based: an element whose own text starts with "Gesamt"/"Total" (not Zwischensumme/Subtotal),
+  //    walking up to 3 ancestors to find a price-looking text next to it. Includes open shadow roots.
+  for (const el of allElementsDeep()) {
+    const own = ownText(el);
+    if (!/^(gesamt|total|gesamtbetrag|summe)\b/i.test(own)) continue;
+    let node: Element | null = el;
+    for (let depth = 0; depth < 3 && node; depth++) {
+      const parent: Element | null = node.parentElement;
+      if (!parent) break;
+      const rest = visibleText(parent).replace(visibleText(node), " ").trim();
+      const m = rest.match(PRICE_TOKEN);
+      if (m) return m[0].trim();
+      node = parent;
+    }
+  }
   return null;
 }
 
 /** Debug helper: describe what the total area looks like. */
 export function describeTotalArea(): string {
   const lines = queryAll(SELECTORS.totalLine);
-  const labels = queryAll(['[data-testid="payment-summary-line-label"]']).map((e) => visibleText(e));
-  const values = queryAll(SELECTORS.totalValue).map((e) => visibleText(e));
-  const first = lines[0] ? (lines[0] as HTMLElement).outerHTML.slice(0, 600) : "none";
-  return `totalLines=${lines.length} labels=${JSON.stringify(labels)} values=${JSON.stringify(values)} firstLineHtml=${first}`;
+  const all = allElementsDeep();
+  const shadows = all.filter((e) => (e as HTMLElement).shadowRoot).length;
+  const hits = all
+    .filter((e) => /gesamt|total|summe|€|kostenlos|bestellen/i.test(ownText(e)))
+    .slice(0, 15)
+    .map((e) => {
+      const tid = e.getAttribute("data-testid") || e.getAttribute("data-qa") || "";
+      const ptid = e.parentElement?.getAttribute("data-testid") || e.parentElement?.getAttribute("data-qa") || "";
+      return `${e.tagName.toLowerCase()}[${tid}|p:${ptid}|${e.className && typeof e.className === "string" ? e.className.slice(0, 40) : ""}]="${ownText(e).slice(0, 40)}"`;
+    });
+  const testids = Array.from(new Set(all.map((e) => e.getAttribute("data-testid")).filter(Boolean))).slice(0, 60);
+  return `totalLines=${lines.length} w=${window.innerWidth} shadows=${shadows} hits=${JSON.stringify(hits)} testids=${JSON.stringify(testids)}`;
 }
 
 export function cartReady(): boolean {
-  return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
+  const tiles = cartTiles();
+  if (!tiles.length) return false;
+  return tiles.every((tile) => {
+    const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
+    const itemPrice = tile.querySelector('[data-testid="item-price"]');
+    return Boolean(visibleText(finalPrice) || visibleText(itemPrice));
+  });
 }
 
 export interface ConsentTickResult {

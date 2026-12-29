@@ -67,7 +67,7 @@ Leerer Warenkorb: überspringen, Auto-Modus bleibt an.
 
 Ein Kauf wird nur bestätigt, wenn beides gilt:
 
-- die gelesene Summe in `payment-summary-total-line` ist genau 0
+- jeder Artikel ist kostenlos; die Summe wird zusätzlich geprüft, wenn der Warenkorb eine anzeigt (sie muss dann genau 0 sein). Zeigt der Warenkorb keine Summe, reicht die Prüfung aller Artikel (ab 1.3.0)
 - jeder einzelne Artikelpreis in `item-price` bzw. `item-tile-price__final` ist genau 0 oder eine erkannte Gratis-Bezeichnung
 
 Als kostenlos gelten unter anderem `0,00 €`, `€0.00`, `Free`, `Kostenlos`, `Gratis`, `Inbegriffen`, `Enthalten` und `Included`.
@@ -125,7 +125,7 @@ Die gebaute Datei ist `psn-free-checkout.user.js` im Repo-Wurzelverzeichnis.
 - Hülle `data-testid="confirm-purchase-button"` mit innerem `button[aria-label="Bestellen und bezahlen"]`
 - Bestätigung: `data-qa="order-confirmation-greeting"`, `order-number-value`, `order-confirmation-screen`
 
-Andere Sprachen und Store-Pfade `/xx-yy/` nutzen dieselben `data-testid`-Werte. Englische Beschriftungen der Kaufschaltfläche sind als Fallback hinterlegt. Wenn Sony die Kasse ändert und die Summe nicht mehr gelesen werden kann, bricht das Skript ab und pausiert.
+Andere Sprachen und Store-Pfade `/xx-yy/` nutzen dieselben `data-testid`-Werte. Englische Beschriftungen der Kaufschaltfläche sind als Fallback hinterlegt. Wenn Sony die Kasse ändert und ein Artikelpreis nicht mehr gelesen werden kann, bricht das Skript ab und pausiert. Eine fehlende Summenzeile allein führt seit 1.3.0 nicht mehr zum Abbruch.
 
 ## Entwicklung
 

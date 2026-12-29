@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.2.1
+// @version      1.3.0
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -183,7 +183,7 @@
       const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
       const itemPrice = tile.querySelector('[data-testid="item-price"]');
       const chosen = visibleText(finalPrice) || visibleText(itemPrice);
-      if (chosen) prices.push(chosen);
+      prices.push(chosen);
       const other = visibleText(itemPrice);
       if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
     }
@@ -191,6 +191,22 @@
   }
   function collectCartItemText() {
     return cartTiles().map((tile) => visibleText(tile)).join(" ");
+  }
+  var PRICE_TOKEN = /(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[€$£]\s?\d[\d.,]*|-?\d[\d.,]*\s?(€|eur|\$|£))/i;
+  function ownText(el) {
+    let t2 = "";
+    el.childNodes.forEach((n) => {
+      if (n.nodeType === 3) t2 += n.textContent || "";
+    });
+    return t2.replace(/\s+/g, " ").trim();
+  }
+  function allElementsDeep(root = document, out = []) {
+    root.querySelectorAll("*").forEach((el) => {
+      out.push(el);
+      const sr = el.shadowRoot;
+      if (sr) allElementsDeep(sr, out);
+    });
+    return out;
   }
   function collectTotalText() {
     const lines = queryAll(SELECTORS.totalLine);
@@ -215,17 +231,41 @@
       const text = visibleText(value);
       if (text) return text;
     }
+    for (const el of allElementsDeep()) {
+      const own = ownText(el);
+      if (!/^(gesamt|total|gesamtbetrag|summe)\b/i.test(own)) continue;
+      let node = el;
+      for (let depth = 0; depth < 3 && node; depth++) {
+        const parent = node.parentElement;
+        if (!parent) break;
+        const rest = visibleText(parent).replace(visibleText(node), " ").trim();
+        const m = rest.match(PRICE_TOKEN);
+        if (m) return m[0].trim();
+        node = parent;
+      }
+    }
     return null;
   }
   function describeTotalArea() {
     const lines = queryAll(SELECTORS.totalLine);
-    const labels = queryAll(['[data-testid="payment-summary-line-label"]']).map((e) => visibleText(e));
-    const values = queryAll(SELECTORS.totalValue).map((e) => visibleText(e));
-    const first = lines[0] ? lines[0].outerHTML.slice(0, 600) : "none";
-    return `totalLines=${lines.length} labels=${JSON.stringify(labels)} values=${JSON.stringify(values)} firstLineHtml=${first}`;
+    const all = allElementsDeep();
+    const shadows = all.filter((e) => e.shadowRoot).length;
+    const hits = all.filter((e) => /gesamt|total|summe|€|kostenlos|bestellen/i.test(ownText(e))).slice(0, 15).map((e) => {
+      const tid = e.getAttribute("data-testid") || e.getAttribute("data-qa") || "";
+      const ptid = e.parentElement?.getAttribute("data-testid") || e.parentElement?.getAttribute("data-qa") || "";
+      return `${e.tagName.toLowerCase()}[${tid}|p:${ptid}|${e.className && typeof e.className === "string" ? e.className.slice(0, 40) : ""}]="${ownText(e).slice(0, 40)}"`;
+    });
+    const testids = Array.from(new Set(all.map((e) => e.getAttribute("data-testid")).filter(Boolean))).slice(0, 60);
+    return `totalLines=${lines.length} w=${window.innerWidth} shadows=${shadows} hits=${JSON.stringify(hits)} testids=${JSON.stringify(testids)}`;
   }
   function cartReady() {
-    return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
+    const tiles = cartTiles();
+    if (!tiles.length) return false;
+    return tiles.every((tile) => {
+      const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
+      const itemPrice = tile.querySelector('[data-testid="item-price"]');
+      return Boolean(visibleText(finalPrice) || visibleText(itemPrice));
+    });
   }
   function consentBoxes() {
     const boxes = /* @__PURE__ */ new Set();
@@ -589,9 +629,9 @@
     }
     if (snapshot.totalText == null || !String(snapshot.totalText).trim()) {
       return {
-        action: "abort",
-        reason: "order total could not be found",
-        pause: true,
+        action: "checkout",
+        reason: "no total shown; every line item is free",
+        pause: false,
         total: null,
         items
       };

@@ -73,14 +73,41 @@ describe("decideFreeCart", () => {
     expect(decision.reason).toMatch(/could not be parsed/);
   });
 
-  it("aborts when the total is missing", () => {
+  it("checks out when the total is missing but every item is free", () => {
     const decision = decideFreeCart({
       empty: false,
       totalText: null,
+      itemPriceTexts: ["Kostenlos", "€0.00"],
+    });
+    expect(decision.action).toBe("checkout");
+    expect(decision.reason).toMatch(/no total shown/);
+  });
+
+  it("aborts when the total is missing and an item is paid", () => {
+    const decision = decideFreeCart({
+      empty: false,
+      totalText: null,
+      itemPriceTexts: ["Kostenlos", "0,01 €"],
+    });
+    expect(decision.action).toBe("abort");
+  });
+
+  it("aborts when the total is missing and an item has no price", () => {
+    const decision = decideFreeCart({
+      empty: false,
+      totalText: null,
+      itemPriceTexts: ["Kostenlos", ""],
+    });
+    expect(decision.action).toBe("abort");
+  });
+
+  it("still aborts when a shown total is not zero", () => {
+    const decision = decideFreeCart({
+      empty: false,
+      totalText: "4,99 €",
       itemPriceTexts: ["Kostenlos"],
     });
     expect(decision.action).toBe("abort");
-    expect(decision.reason).toMatch(/could not be found/);
   });
 
   it("aborts when a line item cannot be parsed", () => {

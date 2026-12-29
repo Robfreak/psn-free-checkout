@@ -124,9 +124,16 @@ export function collectItemPriceTexts(): string[] {
   return prices;
 }
 
+/**
+ * Only the item names are checked for subscriptions. Legal notes and "Informationen zum Spiel"
+ * often mention "Abonnement" for ordinary free items, which caused false pauses.
+ */
 export function collectCartItemText(): string {
   return cartTiles()
-    .map((tile) => visibleText(tile))
+    .map((tile) => {
+      const name = tile.querySelector('[data-testid="item-tile-name-text"]');
+      return name ? visibleText(name) : "";
+    })
     .join(" ");
 }
 

@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.3
+// @version      1.4.4
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -403,7 +403,10 @@
     return prices;
   }
   function collectCartItemText() {
-    return cartTiles().map((tile) => visibleText(tile)).join(" ");
+    return cartTiles().map((tile) => {
+      const name = tile.querySelector('[data-testid="item-tile-name-text"]');
+      return name ? visibleText(name) : "";
+    }).join(" ");
   }
   var TOTAL_LABEL_RE = /^(gesamt|gesamtbetrag|summe|total|totale|totalt|totaal|razem|łącznie|итого|всего|разом|合計|總計|總額|总计|总额|합계|총|toplam|celkem|összesen|yhteensä|σύνολο|الإجمالي|المجموع|รวม|tổng)/i;
   var SUBTOTAL_RE = /^(zwischen|sub|sous|subtotale|subtotaal|podsuma|сумма|小計|小计|소계)/i;

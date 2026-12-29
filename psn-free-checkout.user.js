@@ -1749,7 +1749,7 @@
       maxPurchases: clampMaxPurchases(
         Number(
           // Old default was 50; bump saved installs to the new default of 1500.
-          src.maxPurchases === 50 || src.maxPurchases === "50" ? DEFAULT_MAX_PURCHASES : src.maxPurchases ?? DEFAULT_MAX_PURCHASES
+          Number(src.maxPurchases) === 50 ? DEFAULT_MAX_PURCHASES : src.maxPurchases ?? DEFAULT_MAX_PURCHASES
         )
       ),
       running: src.running === true,

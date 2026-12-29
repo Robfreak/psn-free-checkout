@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.3.2
+// @version      1.4.0
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -23,18 +23,28 @@
 "use strict";
 (() => {
   // src/core/cart-count.ts
+  var CART_WORDS = /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|cesta|carrello|carrinho|koszyk|корзин|кошик|カート|購物車|购物车|장바구니|sepet|košík|košíku|kosár|kosar|kosarában|winkelwagen|winkelmand|kundvagn|varukorg|handlekurv|indkøbskurv|\bkurv\b|ostoskori|καλάθι|سلة|العربة|ตะกร้า|giỏ hàng|coș|количка|košarica|korpa|סל)/i;
+  function asciiDigits(text) {
+    return text.normalize("NFKC").replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      return String(code - (code >= 1776 ? 1776 : 1632));
+    });
+  }
   function parseHeaderCartCount(ariaLabel, visibleText2) {
-    const text = visibleText2.replace(/\s+/g, " ").trim();
-    if (/^\d+$/.test(text)) return Number(text);
-    const label = ariaLabel.replace(/\s+/g, " ").trim();
+    const text = asciiDigits(visibleText2).replace(/\s+/g, " ").trim();
+    if (/^\d+\+?$/.test(text)) return Number(text.replace("+", ""));
+    const label = asciiDigits(ariaLabel).replace(/\s+/g, " ").trim();
     const fromLabel = label.match(/(\d+)/);
     if (fromLabel) return Number(fromLabel[1]);
     return 0;
   }
   function isCartButtonLabel(ariaLabel) {
-    return /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|carrello|carrinho)/i.test(
-      ariaLabel
-    );
+    return CART_WORDS.test(ariaLabel);
+  }
+  function decideZeroCountReload(input) {
+    if (input.justReloaded) return "trust";
+    if (!input.autoOn || input.cartOrCheckoutInProgress || !input.canMark) return "skip";
+    return "reload";
   }
 
   // src/selectors.ts
@@ -85,7 +95,75 @@
     "kauf best\xE4tigen",
     "confirm purchase",
     "place order",
-    "bestellung aufgeben"
+    "bestellung aufgeben",
+    "jetzt kaufen",
+    "buy now",
+    // French
+    "commander et payer",
+    "passer la commande",
+    "confirmer l'achat",
+    "confirmer la commande",
+    // Spanish
+    "realizar pedido",
+    "realizar el pedido",
+    "hacer el pedido",
+    "confirmar compra",
+    "confirmar pedido",
+    // Italian
+    "ordina e paga",
+    "effettua l'ordine",
+    "conferma acquisto",
+    // Portuguese
+    "fazer pedido",
+    "fazer o pedido",
+    "finalizar pedido",
+    "encomendar e pagar",
+    "confirmar compra",
+    // Polish
+    "zam\xF3w i zap\u0142a\u0107",
+    "z\u0142\xF3\u017C zam\xF3wienie",
+    "potwierd\u017A zakup",
+    // Russian / Ukrainian
+    "\u043E\u0444\u043E\u0440\u043C\u0438\u0442\u044C \u0437\u0430\u043A\u0430\u0437",
+    "\u0437\u0430\u043A\u0430\u0437\u0430\u0442\u044C \u0438 \u043E\u043F\u043B\u0430\u0442\u0438\u0442\u044C",
+    "\u043F\u043E\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044C \u043F\u043E\u043A\u0443\u043F\u043A\u0443",
+    "\u043E\u0444\u043E\u0440\u043C\u0438\u0442\u0438 \u0437\u0430\u043C\u043E\u0432\u043B\u0435\u043D\u043D\u044F",
+    // Japanese
+    "\u6CE8\u6587\u3092\u78BA\u5B9A",
+    "\u6CE8\u6587\u3059\u308B",
+    "\u8CFC\u5165\u3059\u308B",
+    "\u8CFC\u5165\u3092\u78BA\u5B9A",
+    // Chinese
+    "\u4E0B\u8A02\u55AE",
+    "\u4E0B\u8BA2\u5355",
+    "\u78BA\u8A8D\u8CFC\u8CB7",
+    "\u786E\u8BA4\u8D2D\u4E70",
+    "\u8A02\u8CFC\u4E26\u4ED8\u6B3E",
+    // Korean
+    "\uC8FC\uBB38\uD558\uAE30",
+    "\uC8FC\uBB38 \uBC0F \uACB0\uC81C",
+    "\uAD6C\uB9E4 \uD655\uC778",
+    // Turkish
+    "sipari\u015F ver",
+    "sipari\u015Fi onayla",
+    "sat\u0131n al",
+    // Czech / Hungarian / Dutch / Nordic
+    "objednat a zaplatit",
+    "potvrdit n\xE1kup",
+    "megrendel\xE9s",
+    "v\xE1s\xE1rl\xE1s meger\u0151s\xEDt\xE9se",
+    "bestellen en betalen",
+    "bestelling plaatsen",
+    "best\xE4ll och betala",
+    "l\xE4gg best\xE4llning",
+    "bestill og betal",
+    "afgiv ordre",
+    "tilaa ja maksa",
+    // Greek / Arabic / Thai
+    "\u03BF\u03BB\u03BF\u03BA\u03BB\u03AE\u03C1\u03C9\u03C3\u03B7 \u03C0\u03B1\u03C1\u03B1\u03B3\u03B3\u03B5\u03BB\u03AF\u03B1\u03C2",
+    "\u0625\u062A\u0645\u0627\u0645 \u0627\u0644\u0637\u0644\u0628",
+    "\u062A\u0623\u0643\u064A\u062F \u0627\u0644\u0634\u0631\u0627\u0621",
+    "\u0E2A\u0E31\u0E48\u0E07\u0E0B\u0E37\u0E49\u0E2D"
   ];
   var DENY_CLICK_TEXT = [
     "guthaben hinzuf\xFCgen",
@@ -100,7 +178,121 @@
     "entfernen",
     "remove",
     "schlie\xDFen",
-    "close"
+    "close",
+    // add funds
+    "ajouter des fonds",
+    "ajouter des cr\xE9dits",
+    "a\xF1adir fondos",
+    "agregar fondos",
+    "aggiungi fondi",
+    "adicionar fundos",
+    "adicionar saldo",
+    "dodaj \u015Brodki",
+    "\u043F\u043E\u043F\u043E\u043B\u043D\u0438\u0442\u044C",
+    "\u0434\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0441\u0440\u0435\u0434\u0441\u0442\u0432\u0430",
+    "\u8CC7\u91D1\u3092\u8FFD\u52A0",
+    "\u30A6\u30A9\u30EC\u30C3\u30C8\u306B\u8FFD\u52A0",
+    "\u65B0\u589E\u8CC7\u91D1",
+    "\u65B0\u589E\u8D44\u91D1",
+    "\uC790\uAE08 \uCD94\uAC00",
+    "bakiye ekle",
+    "para ekle",
+    "p\u0159idat prost\u0159edky",
+    "egyenleg felt\xF6lt\xE9se",
+    "geld toevoegen",
+    "l\xE4gg till pengar",
+    // add payment method
+    "ajouter un mode de paiement",
+    "ajouter un moyen de paiement",
+    "a\xF1adir m\xE9todo de pago",
+    "agregar m\xE9todo de pago",
+    "aggiungi metodo di pagamento",
+    "adicionar forma de pagamento",
+    "adicionar m\xE9todo de pagamento",
+    "dodaj metod\u0119 p\u0142atno\u015Bci",
+    "dodaj form\u0119 p\u0142atno\u015Bci",
+    "\u0434\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0441\u043F\u043E\u0441\u043E\u0431 \u043E\u043F\u043B\u0430\u0442\u044B",
+    "\u652F\u6255\u3044\u65B9\u6CD5\u3092\u8FFD\u52A0",
+    "\u65B0\u589E\u4ED8\u6B3E\u65B9\u5F0F",
+    "\u6DFB\u52A0\u4ED8\u6B3E\u65B9\u5F0F",
+    "\uACB0\uC81C \uC218\uB2E8 \uCD94\uAC00",
+    "\xF6deme y\xF6ntemi ekle",
+    "p\u0159idat platebn\xED metodu",
+    "fizet\xE9si m\xF3d hozz\xE1ad\xE1sa",
+    "betaalmethode toevoegen",
+    // subscribe
+    "s'abonner",
+    "abonner",
+    "suscribirse",
+    "suscr\xEDbete",
+    "abbonati",
+    "subscrever",
+    "assine",
+    "subskrybuj",
+    "\u043F\u043E\u0434\u043F\u0438\u0441\u0430\u0442\u044C\u0441\u044F",
+    "subscribe",
+    "\u30B5\u30D6\u30B9\u30AF",
+    "\u8A02\u95B1",
+    "\u8BA2\u9605",
+    "\uAD6C\uB3C5",
+    "abone ol",
+    "p\u0159edplatit",
+    "feliratkoz\xE1s",
+    "abonneren",
+    "prenumerera",
+    // redeem code
+    "code promo",
+    "utiliser un code",
+    "canjear",
+    "c\xF3digo promocional",
+    "riscatta",
+    "codice promozionale",
+    "resgatar",
+    "c\xF3digo promocional",
+    "realizuj kod",
+    "kod promocyjny",
+    "\u0430\u043A\u0442\u0438\u0432\u0438\u0440\u043E\u0432\u0430\u0442\u044C \u043A\u043E\u0434",
+    "\u043F\u0440\u043E\u043C\u043E\u043A\u043E\u0434",
+    "\u30B3\u30FC\u30C9\u3092\u5F15\u304D\u63DB\u3048\u308B",
+    "\u5F15\u304D\u63DB\u3048",
+    "\u514C\u63DB",
+    "\u5151\u6362",
+    "\uCF54\uB4DC \uC0AC\uC6A9",
+    "kod kullan",
+    "uplatnit k\xF3d",
+    "k\xF3d bev\xE1lt\xE1sa",
+    "code inwisselen",
+    // remove / close
+    "supprimer",
+    "retirer",
+    "eliminar",
+    "quitar",
+    "rimuovi",
+    "remover",
+    "usu\u0144",
+    "\u0443\u0434\u0430\u043B\u0438\u0442\u044C",
+    "\u524A\u9664",
+    "\u79FB\u9664",
+    "\u5220\u9664",
+    "\uC0AD\uC81C",
+    "kald\u0131r",
+    "odebrat",
+    "elt\xE1vol\xEDt\xE1s",
+    "verwijderen",
+    "fermer",
+    "cerrar",
+    "chiudi",
+    "fechar",
+    "zamknij",
+    "\u0437\u0430\u043A\u0440\u044B\u0442\u044C",
+    "\u9589\u3058\u308B",
+    "\u95DC\u9589",
+    "\u5173\u95ED",
+    "\uB2EB\uAE30",
+    "kapat",
+    "zav\u0159\xEDt",
+    "bez\xE1r\xE1s",
+    "sluiten"
   ];
   var STORE_HOST = "store.playstation.com";
   var CHECKOUT_HOST = "checkout.playstation.com";
@@ -154,19 +346,40 @@
     const hay = normalizeLabel(text);
     return DENY_CLICK_TEXT.some((label) => hay.includes(label));
   }
+  function cartButtonLabelOf(node) {
+    return [node.getAttribute("aria-label"), node.getAttribute("title"), visibleText(node)].filter(Boolean).join(" ");
+  }
+  function looksLikeAddOrRemove(node) {
+    const ids = `${node.getAttribute("data-qa") || ""} ${node.getAttribute("data-testid") || ""}`.toLowerCase();
+    return /add|remove|delete/.test(ids);
+  }
   function findHeaderCartButton() {
     const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
     for (const node of nodes) {
       if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
-      const label = node.getAttribute("aria-label") || "";
+      const label = node.getAttribute("aria-label") || node.getAttribute("title") || "";
       if (isCartButtonLabel(label)) return node;
+    }
+    const fallback = Array.from(
+      document.querySelectorAll(
+        "[data-qa*='cart' i], [data-testid*='cart' i], [data-qa*='basket' i], [data-testid*='basket' i]"
+      )
+    );
+    for (const node of fallback) {
+      const clickable = node.matches("button, a, [role='button']") ? node : node.closest("button, a, [role='button']");
+      if (!clickable || !isVisible(clickable) || looksLikeAddOrRemove(clickable) || looksLikeAddOrRemove(node)) continue;
+      const inHeader = Boolean(clickable.closest("header, nav, [role='banner'], [data-qa*='toolbar' i], [data-qa*='header' i]"));
+      if (!inHeader) continue;
+      if (isDeniedClick(cartButtonLabelOf(clickable))) continue;
+      return clickable;
     }
     return null;
   }
   function readHeaderCartCount() {
     const button = findHeaderCartButton();
     if (!button) return null;
-    return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
+    const label = [button.getAttribute("aria-label"), button.getAttribute("title")].filter(Boolean).join(" ");
+    return parseHeaderCartCount(label, visibleText(button));
   }
   function findCartIframe() {
     for (const el of queryAll(SELECTORS.cartIframe)) {
@@ -192,7 +405,14 @@
   function collectCartItemText() {
     return cartTiles().map((tile) => visibleText(tile)).join(" ");
   }
-  var PRICE_TOKEN = /(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[€$£]\s?\d[\d.,]*|-?\d[\d.,]*\s?(€|eur|\$|£))/i;
+  var TOTAL_LABEL_RE = /^(gesamt|gesamtbetrag|summe|total|totale|totalt|totaal|razem|łącznie|итого|всего|разом|合計|總計|總額|总计|总额|합계|총|toplam|celkem|összesen|yhteensä|σύνολο|الإجمالي|المجموع|รวม|tổng)/i;
+  var SUBTOTAL_RE = /^(zwischen|sub|sous|subtotale|subtotaal|podsuma|сумма|小計|小计|소계)/i;
+  function isTotalLabel(text) {
+    const t2 = text.replace(/\s+/g, " ").trim().toLowerCase();
+    if (SUBTOTAL_RE.test(t2)) return false;
+    return TOTAL_LABEL_RE.test(t2);
+  }
+  var PRICE_TOKEN = /(kostenlos|gratis|gratuit[oa]?|grátis|free|inbegriffen|enthalten|included|darmowe|бесплатно|無料|免費|免费|무료|ücretsiz|zdarma|ingyenes|-?[^\s\d]{0,4}\s?\d[\d.,]*\s?[^\s\d]{0,4})/i;
   function ownText(el) {
     let t2 = "";
     el.childNodes.forEach((n) => {
@@ -225,7 +445,7 @@
     }
     for (const label of queryAll(['[data-testid="payment-summary-line-label"]'])) {
       const l = visibleText(label).toLowerCase();
-      if (!/^(gesamt|total)/.test(l)) continue;
+      if (!isTotalLabel(l)) continue;
       const parent = label.parentElement;
       const value = parent ? queryFirst(SELECTORS.totalValue, parent) : null;
       const text = visibleText(value);
@@ -233,7 +453,7 @@
     }
     for (const el of allElementsDeep()) {
       const own = ownText(el);
-      if (!/^(gesamt|total|gesamtbetrag|summe)\b/i.test(own)) continue;
+      if (!isTotalLabel(own)) continue;
       let node = el;
       for (let depth = 0; depth < 3 && node; depth++) {
         const parent = node.parentElement;
@@ -250,7 +470,7 @@
     const lines = queryAll(SELECTORS.totalLine);
     const all = allElementsDeep();
     const shadows = all.filter((e) => e.shadowRoot).length;
-    const hits = all.filter((e) => /gesamt|total|summe|€|kostenlos|bestellen/i.test(ownText(e))).slice(0, 15).map((e) => {
+    const hits = all.filter((e) => /gesamt|total|summe|totale|razem|итого|合計|總計|总计|합계|[€$£¥₩₹₺]|kostenlos|free|bestellen|order/i.test(ownText(e))).slice(0, 15).map((e) => {
       const tid = e.getAttribute("data-testid") || e.getAttribute("data-qa") || "";
       const ptid = e.parentElement?.getAttribute("data-testid") || e.parentElement?.getAttribute("data-qa") || "";
       return `${e.tagName.toLowerCase()}[${tid}|p:${ptid}|${e.className && typeof e.className === "string" ? e.className.slice(0, 40) : ""}]="${ownText(e).slice(0, 40)}"`;
@@ -411,7 +631,13 @@
   }
   function storeLocalePath() {
     const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
-    return match ? match[1].toLowerCase() : "de-de";
+    if (match) return match[1].toLowerCase();
+    try {
+      const locale = new URL(location.href).searchParams.get("locale");
+      if (locale && /^[a-z]{2}[-_][a-z]{2}$/i.test(locale)) return locale.replace("_", "-").toLowerCase();
+    } catch {
+    }
+    return null;
   }
   function safeClick(el) {
     if (!el) return false;
@@ -432,16 +658,77 @@
 
   // src/core/price.ts
   var FREE_LABELS = /* @__PURE__ */ new Set([
-    "free",
+    // German
     "kostenlos",
     "gratis",
+    "kostenfrei",
     "inbegriffen",
     "enthalten",
+    "im paket enthalten",
+    // English
+    "free",
     "included",
-    "kostenfrei",
-    "im paket enthalten"
+    "free of charge",
+    // French
+    "gratuit",
+    "gratuite",
+    "inclus",
+    "incluse",
+    // Spanish / Italian / Portuguese / Romanian
+    "gratuito",
+    "gratuita",
+    "gr\xE1tis",
+    "incluido",
+    "incluida",
+    "incluso",
+    "inclusa",
+    "inclu\xEDdo",
+    "inclu\xEDda",
+    "gratuit\u0103",
+    // Polish
+    "darmowe",
+    "darmowy",
+    "darmowa",
+    "bezp\u0142atne",
+    "bezp\u0142atny",
+    "bezplatne",
+    "bezp\u0142atnie",
+    // Russian / Ukrainian
+    "\u0431\u0435\u0441\u043F\u043B\u0430\u0442\u043D\u043E",
+    "\u0431\u0435\u0441\u043F\u043B\u0430\u0442\u043D\u044B\u0439",
+    "\u0431\u0435\u0437\u043A\u043E\u0448\u0442\u043E\u0432\u043D\u043E",
+    // Japanese / Chinese / Korean
+    "\u7121\u6599",
+    "\u514D\u8CBB",
+    "\u514D\u8D39",
+    "\uBB34\uB8CC",
+    // Turkish
+    "\xFCcretsiz",
+    // Czech / Slovak
+    "zdarma",
+    "zadarmo",
+    // Hungarian
+    "ingyenes",
+    // Dutch
+    "kosteloos",
+    // Nordic
+    "ilmainen",
+    "maksuton",
+    "kostnadsfri",
+    "kostnadsfritt",
+    // Greek
+    "\u03B4\u03C9\u03C1\u03B5\u03AC\u03BD",
+    // Arabic
+    "\u0645\u062C\u0627\u0646\u064A",
+    "\u0645\u062C\u0627\u0646\u0627",
+    "\u0645\u062C\u0627\u0646\u064B\u0627",
+    "\u0645\u062C\u0627\u0646\u0627\u064B",
+    // Thai / Vietnamese / Hebrew / Indonesian
+    "\u0E1F\u0E23\u0E35",
+    "mi\u1EC5n ph\xED",
+    "\u05D7\u05D9\u05E0\u05DD"
   ]);
-  var CURRENCY_WORDS = /* @__PURE__ */ new Set([
+  var CURRENCY_WORDS = [
     "eur",
     "usd",
     "gbp",
@@ -451,6 +738,7 @@
     "sek",
     "nok",
     "dkk",
+    "isk",
     "aud",
     "cad",
     "nzd",
@@ -459,15 +747,64 @@
     "mxn",
     "hkd",
     "sgd",
+    "twd",
+    "krw",
+    "cny",
+    "rmb",
+    "inr",
     "try",
     "zar",
-    "inr",
-    "krw",
-    "twd",
     "thb",
     "aed",
-    "sar"
-  ]);
+    "sar",
+    "ils",
+    "rub",
+    "uah",
+    "ron",
+    "huf",
+    "bgn",
+    "hrk",
+    "rsd",
+    "myr",
+    "idr",
+    "php",
+    "vnd",
+    "clp",
+    "cop",
+    "pen",
+    "ars",
+    "qar",
+    "kwd",
+    "bhd",
+    "omr",
+    "jod",
+    "lbp",
+    "egp",
+    "mad",
+    "kzt",
+    "pkr",
+    "bdt",
+    "lkr",
+    "npr",
+    // local abbreviations
+    "zl",
+    "z\u0142",
+    "k\u010D",
+    "kc",
+    "ft",
+    "lei",
+    "kr",
+    "rp",
+    "rm",
+    "tl",
+    "dh",
+    "sr",
+    "qr",
+    "bd",
+    "kd"
+  ];
+  var CURRENCY_SYMBOLS = "\u20AC$\xA3\xA5\u20A9\u20B9\u20BA\u20BD\u20B4\u20AA\u20AB\u0E3F\u20B1\u20A6\u20B2\u20B5\u20A1\u20AD\u20AE\xA2\uFDFC";
+  var DOLLAR_PREFIXES = ["NT", "HK", "US", "NZ", "SG", "MX", "CA", "AU", "AR", "CL", "CO", "RD", "TT", "BZ", "R", "S", "A", "C", "Z"];
   var TAX_SUFFIXES = [
     "inkl. mwst.",
     "inkl. mwst",
@@ -475,31 +812,58 @@
     "incl. vat",
     "incl vat",
     "inc. vat",
-    "vat included"
+    "vat included",
+    "incl. tax",
+    "tax included",
+    "ttc",
+    "iva incl.",
+    "iva incluida",
+    "iva incluso",
+    "iva inclu\xEDdo",
+    "\u7A0E\u8FBC",
+    "\u542B\u7A05",
+    "\u542B\u7A0E",
+    "\uBD80\uAC00\uC138 \uD3EC\uD568"
   ];
+  function asciiDigits2(text) {
+    return text.replace(/[\u0660-\u0669\u06f0-\u06f9\uff10-\uff19]/g, (ch) => {
+      const code = ch.charCodeAt(0);
+      if (code >= 65296) return String(code - 65296);
+      if (code >= 1776) return String(code - 1776);
+      return String(code - 1632);
+    });
+  }
   function normalizePriceText(input) {
-    return input.replace(/[\u00a0\u202f\u2007\u2009\u2008]/g, " ").replace(/[−–—]/g, "-").replace(/\s+/g, " ").trim();
+    return asciiDigits2(input.normalize("NFKC")).replace(/[\u00a0\u202f\u2007\u2009\u2008]/g, " ").replace(/[−–—]/g, "-").replace(/\s+/g, " ").trim();
   }
   function stripTaxSuffix(text) {
-    let lower = text.toLowerCase();
+    const lower = text.toLowerCase();
     for (const suffix of TAX_SUFFIXES) {
-      if (lower.endsWith(suffix)) {
+      if (lower.endsWith(suffix) && lower.length > suffix.length) {
         return text.slice(0, text.length - suffix.length).trim();
       }
     }
     return text;
   }
   function freeLabelOf(text) {
-    const cleaned = text.toLowerCase().replace(/[€$£¥]/g, " ").replace(/[^a-zäöüß\s]/g, " ").replace(/\s+/g, " ").trim();
+    const cleaned = text.toLowerCase().replace(/[\p{P}\p{S}\p{Sc}]/gu, " ").replace(/\s+/g, " ").trim();
     if (FREE_LABELS.has(cleaned)) return cleaned;
     return null;
   }
+  function escapeRe(s) {
+    return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+  var WORD_RE = new RegExp(
+    `(^|[^\\p{L}])(${CURRENCY_WORDS.map(escapeRe).sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}])`,
+    "giu"
+  );
+  var SYMBOL_RE = new RegExp(`[${CURRENCY_SYMBOLS.replace(/[-\]\\^]/g, "\\$&")}]`, "g");
+  var DOLLAR_PREFIX_RE = new RegExp(`(^|[^A-Za-z])(${DOLLAR_PREFIXES.join("|")})\\s?\\$`, "gi");
   function stripCurrencies(text) {
-    let out = text.replace(/[€$£¥]/g, " ");
-    out = out.replace(
-      /\b([A-Za-z]{3})\b/g,
-      (word) => CURRENCY_WORDS.has(word.toLowerCase()) ? " " : word
-    );
+    let out = text.replace(DOLLAR_PREFIX_RE, "$1 ");
+    out = out.replace(SYMBOL_RE, " ");
+    out = out.replace(/[円圓원元]/g, " ");
+    out = out.replace(WORD_RE, "$1 ");
     return out.replace(/\s+/g, " ").trim();
   }
   function parsePrice(input) {
@@ -511,27 +875,27 @@
     if (!text) {
       return { ok: false, reason: "empty price text", raw };
     }
-    if (/^(ab|from|starting at)\b/i.test(text)) {
+    if (/^(ab|from|starting at|à partir de|a partir de|desde|da|od|от|vanaf|från|fra)\b/i.test(text)) {
       return { ok: false, reason: "price is a range or starting price", raw };
     }
     const label = freeLabelOf(text);
     if (label) {
       return { ok: true, amount: 0, kind: "free-label", raw };
     }
-    const negative = /^\s*-/.test(text) || /-\s*[€$£¥]/.test(text) || /(^|[\s(])-\s*\d/.test(text) || /\d\s*-$/.test(text) || /^\(.*\d.*\)$/.test(text);
+    const negative = /^\s*-/.test(text) || new RegExp(`-\\s*[${CURRENCY_SYMBOLS}]`).test(text) || /(^|[\s(])-\s*\d/.test(text) || /\d\s*-$/.test(text) || /^\(.*\d.*\)$/.test(text);
     let numeric = stripCurrencies(text);
     numeric = numeric.replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
-    numeric = numeric.replace(/^-+\s*/, "").replace(/\s*-+$/, "").trim();
+    numeric = numeric.replace(/^-+s*/, "").replace(/\s*-+$/, "").trim();
     if (!numeric) {
       return { ok: false, reason: "no numeric amount", raw };
     }
-    if (/[A-Za-zÄÖÜäöüß]/.test(numeric)) {
+    if (/\p{L}/u.test(numeric)) {
       return { ok: false, reason: "unrecognized price text", raw };
     }
-    if (!/^\d[\d\s.,]*$/.test(numeric)) {
+    if (!/^\d[\d\s.,'’]*$/.test(numeric)) {
       return { ok: false, reason: "unrecognized price text", raw };
     }
-    const compact = numeric.replace(/\s/g, "");
+    const compact = numeric.replace(/[\s'’]/g, "");
     const amount = parseAmountToken(compact);
     if (amount == null || !Number.isFinite(amount)) {
       return { ok: false, reason: "could not parse amount", raw };
@@ -559,6 +923,8 @@
         const frac = parts.pop();
         normalized = `${parts.join("")}.${frac}`;
       } else if (parts.length > 2 && parts.slice(1).every((part) => part.length === 3)) {
+        normalized = parts.join("");
+      } else if (parts.length > 2 && parts.slice(1).every((part) => part.length === 2 || part.length === 3)) {
         normalized = parts.join("");
       } else {
         return null;
@@ -594,7 +960,7 @@
   }
 
   // src/core/decision.ts
-  var SUBSCRIPTION_RE = /\b(playstation\s*plus|ps\s*plus|abonnement|subscription|subscribe|abonnieren)\b/i;
+  var SUBSCRIPTION_RE = /(\b(playstation\s*plus|ps\s*plus|ps\s*portal\s*plus|abonnement|abbonamento|assinatura|suscripci[oó]n|subskrypcj\w*|subscription|subscribe|abonnieren|s'abonner|suscri\w*|abbonati|subscrever|subskrybuj|подписк\w*|předplatn\w*|előfizetés|abonnemang|tilaus|prenumeration)\b|定期購入|訂閱|订阅|구독|サブスク|اشتراك)/i;
   function decideFreeCart(snapshot) {
     if (snapshot.empty) {
       return {
@@ -698,6 +1064,17 @@
       total,
       items
     };
+  }
+
+  // src/core/reload.ts
+  var ZERO_RELOAD_KEY = "psn-free-checkout-zero-reload";
+  var ZERO_RELOAD_MAX_AGE_MS = 6e4;
+  function isFreshReloadMark(raw, now) {
+    if (!raw) return false;
+    const ts = Number(raw);
+    if (!Number.isFinite(ts) || ts <= 0) return false;
+    const age = now - ts;
+    return age >= -5e3 && age <= ZERO_RELOAD_MAX_AGE_MS;
   }
 
   // src/core/heartbeat.ts
@@ -1296,6 +1673,59 @@
     }
     debug(`no handler for ${frameRole()}`);
   }
+  function readReloadMark() {
+    try {
+      return sessionStorage.getItem(ZERO_RELOAD_KEY);
+    } catch {
+      return null;
+    }
+  }
+  function clearReloadMark() {
+    try {
+      sessionStorage.removeItem(ZERO_RELOAD_KEY);
+    } catch {
+    }
+  }
+  function checkoutIframePresent() {
+    return Boolean(document.querySelector('iframe[src*="checkout.playstation.com"], iframe[src*="/unified/cart"]'));
+  }
+  function handleZeroOrUnreadableCount(count) {
+    const justReloaded = isFreshReloadMark(readReloadMark(), Date.now());
+    clearReloadMark();
+    const inProgress = checkoutIframePresent() || findCartIframe() != null || loadCartOpenedAt() != null || loadSession().purchaseClickedAt != null;
+    let canMark = false;
+    try {
+      sessionStorage.setItem(ZERO_RELOAD_KEY, String(Date.now()));
+      canMark = sessionStorage.getItem(ZERO_RELOAD_KEY) != null;
+      sessionStorage.removeItem(ZERO_RELOAD_KEY);
+    } catch {
+      canMark = false;
+    }
+    const action = decideZeroCountReload({
+      justReloaded,
+      autoOn: loadSettings().running,
+      cartOrCheckoutInProgress: inProgress,
+      canMark
+    });
+    const what = count == null ? "unreadable" : String(count);
+    if (action === "trust") {
+      debug(`count ${what} after reload -> trusted for this cycle`);
+      return false;
+    }
+    if (action === "skip") {
+      if (inProgress) debug(`count ${what}, cart/checkout in progress -> no reload`);
+      else if (!canMark) debug(`count ${what}, sessionStorage unavailable -> no reload`);
+      return false;
+    }
+    try {
+      sessionStorage.setItem(ZERO_RELOAD_KEY, String(Date.now()));
+    } catch {
+      return false;
+    }
+    debug(`count ${what} -> reload to recheck`);
+    window.setTimeout(() => location.reload(), 150);
+    return true;
+  }
   function handleStoreTop() {
     if (loadSession().purchaseClickedAt) {
       const blocker = detectVisibleBlocker();
@@ -1322,17 +1752,20 @@
     }
     clearCartOpened();
     const count = readHeaderCartCount();
-    if (count == null) {
-      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
-      saveSession(session);
-      debug("header cart button not found");
+    if (count == null || count <= 0) {
+      if (count == null) {
+        session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
+        saveSession(session);
+        debug("header cart button not found");
+      } else {
+        debug(`header cart count=${count}`);
+      }
+      if (handleZeroOrUnreadableCount(count)) return;
+      if (count != null) debug(t(settings.lang, "empty"));
       return;
     }
+    clearReloadMark();
     debug(`header cart count=${count}`);
-    if (count <= 0) {
-      debug(t(settings.lang, "empty"));
-      return;
-    }
     const button = findHeaderCartButton();
     if (button && safeClick(button)) {
       markCartOpened();
@@ -1507,7 +1940,8 @@
     } else {
       debug(`order ${orderNumber || "missing"} already counted or empty`);
     }
-    const target = readRedirectUrl() || `https://store.playstation.com/${storeLocalePath()}${STORE_LATEST_PATH}`;
+    const locale = storeLocalePath();
+    const target = readRedirectUrl() || (locale ? `https://store.playstation.com/${locale}${STORE_LATEST_PATH}` : "https://store.playstation.com/");
     const delay = isTestHarness() ? 1600 : 2500;
     debug(`returning to store in ${delay} ms: ${isTestHarness() ? "/de-de/pages/latest" : target}`);
     window.setTimeout(() => {

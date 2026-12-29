@@ -1,5 +1,7 @@
 import { describeButtons, describeTotalArea } from "./dom";
+import { decideZeroCountReload } from "./core/cart-count";
 import { decideFreeCart } from "./core/decision";
+import { isFreshReloadMark, ZERO_RELOAD_KEY } from "./core/reload";
 import { iframeReportState, IFRAME_HEARTBEAT_TIMEOUT_MS } from "./core/heartbeat";
 import { parsePrice } from "./core/price";
 import { clampIntervalSec, clampMaxPurchases, nextWaitMs } from "./core/timing";
@@ -240,6 +242,73 @@ async function runCycle(): Promise<void> {
   debug(`no handler for ${frameRole()}`);
 }
 
+function readReloadMark(): string | null {
+  try {
+    return sessionStorage.getItem(ZERO_RELOAD_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function clearReloadMark(): void {
+  try {
+    sessionStorage.removeItem(ZERO_RELOAD_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+function checkoutIframePresent(): boolean {
+  return Boolean(document.querySelector('iframe[src*="checkout.playstation.com"], iframe[src*="/unified/cart"]'));
+}
+
+/**
+ * Header count is 0 or unreadable. Returns true when the page is being reloaded.
+ * A 0 right after our own reload is trusted for this cycle only.
+ */
+function handleZeroOrUnreadableCount(count: number | null): boolean {
+  const justReloaded = isFreshReloadMark(readReloadMark(), Date.now());
+  // Consume the marker: it only covers the cycle directly after the reload.
+  clearReloadMark();
+  const inProgress =
+    checkoutIframePresent() ||
+    findCartIframe() != null ||
+    loadCartOpenedAt() != null ||
+    loadSession().purchaseClickedAt != null;
+  let canMark = false;
+  try {
+    sessionStorage.setItem(ZERO_RELOAD_KEY, String(Date.now()));
+    canMark = sessionStorage.getItem(ZERO_RELOAD_KEY) != null;
+    sessionStorage.removeItem(ZERO_RELOAD_KEY);
+  } catch {
+    canMark = false;
+  }
+  const action = decideZeroCountReload({
+    justReloaded,
+    autoOn: loadSettings().running,
+    cartOrCheckoutInProgress: inProgress,
+    canMark,
+  });
+  const what = count == null ? "unreadable" : String(count);
+  if (action === "trust") {
+    debug(`count ${what} after reload -> trusted for this cycle`);
+    return false;
+  }
+  if (action === "skip") {
+    if (inProgress) debug(`count ${what}, cart/checkout in progress -> no reload`);
+    else if (!canMark) debug(`count ${what}, sessionStorage unavailable -> no reload`);
+    return false;
+  }
+  try {
+    sessionStorage.setItem(ZERO_RELOAD_KEY, String(Date.now()));
+  } catch {
+    return false;
+  }
+  debug(`count ${what} -> reload to recheck`);
+  window.setTimeout(() => location.reload(), 150);
+  return true;
+}
+
 function handleStoreTop(): void {
   if (loadSession().purchaseClickedAt) {
     const blocker = detectVisibleBlocker();
@@ -269,17 +338,20 @@ function handleStoreTop(): void {
   clearCartOpened();
 
   const count = readHeaderCartCount();
-  if (count == null) {
-    session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
-    saveSession(session);
-    debug("header cart button not found");
+  if (count == null || count <= 0) {
+    if (count == null) {
+      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
+      saveSession(session);
+      debug("header cart button not found");
+    } else {
+      debug(`header cart count=${count}`);
+    }
+    if (handleZeroOrUnreadableCount(count)) return;
+    if (count != null) debug(t(settings.lang, "empty"));
     return;
   }
+  clearReloadMark();
   debug(`header cart count=${count}`);
-  if (count <= 0) {
-    debug(t(settings.lang, "empty"));
-    return;
-  }
 
   const button = findHeaderCartButton();
   if (button && safeClick(button)) {
@@ -474,9 +546,12 @@ function handleConfirmation(): void {
     debug(`order ${orderNumber || "missing"} already counted or empty`);
   }
 
+  const locale = storeLocalePath();
   const target =
     readRedirectUrl() ||
-    `https://store.playstation.com/${storeLocalePath()}${STORE_LATEST_PATH}`;
+    (locale
+      ? `https://store.playstation.com/${locale}${STORE_LATEST_PATH}`
+      : "https://store.playstation.com/");
   const delay = isTestHarness() ? 1600 : 2500;
   debug(`returning to store in ${delay} ms: ${isTestHarness() ? "/de-de/pages/latest" : target}`);
   window.setTimeout(() => {

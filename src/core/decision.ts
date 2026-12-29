@@ -19,7 +19,7 @@ export interface CartDecision {
 }
 
 const SUBSCRIPTION_RE =
-  /\b(playstation\s*plus|ps\s*plus|abonnement|subscription|subscribe|abonnieren)\b/i;
+  /(\b(playstation\s*plus|ps\s*plus|ps\s*portal\s*plus|abonnement|abbonamento|assinatura|suscripci[oó]n|subskrypcj\w*|subscription|subscribe|abonnieren|s'abonner|suscri\w*|abbonati|subscrever|subskrybuj|подписк\w*|předplatn\w*|előfizetés|abonnemang|tilaus|prenumeration)\b|定期購入|訂閱|订阅|구독|サブスク|اشتراك)/i;
 
 export function decideFreeCart(snapshot: CartSnapshot): CartDecision {
   if (snapshot.empty) {

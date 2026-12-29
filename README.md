@@ -6,7 +6,9 @@ Die Installation erfolgt aus der Rohdatei:
 
 `https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js`
 
-Aktuelle Version: **1.2.0**
+Aktuelle Version: **1.4.0**
+
+Das Skript funktioniert in **allen Regionen und Sprachen** des PlayStation Store (`store.playstation.com/<xx-yy>/…`), nicht nur in de-de. Geprüft wurde es bisher nur in einer angemeldeten de-DE-Sitzung.
 
 ## Warnung
 
@@ -63,6 +65,14 @@ Der Pfad `https://store.playstation.com/de-de/cart` ist nicht der Warenkorb. Er 
 
 Leerer Warenkorb: überspringen, Auto-Modus bleibt an.
 
+### Anzeige „0“, obwohl etwas im Warenkorb ist (ab 1.4.0)
+
+Manchmal zeigt die Kopfzeile 0 Artikel an, obwohl der Warenkorb gefüllt ist, oder die Warenkorb-Schaltfläche wird kurz nicht gefunden. Liest ein Durchlauf im Store-Fenster die Anzahl 0 oder kann sie nicht lesen, lädt das Skript die Seite neu und prüft nach dem Laden erneut. Im Protokoll steht dann `count 0 -> reload to recheck` bzw. `count unreadable -> reload to recheck`.
+
+Vor dem Neuladen merkt sich das Skript in `sessionStorage` (`psn-free-checkout-zero-reload`), dass es gerade neu geladen hat. Direkt nach dem Neuladen wird eine 0 deshalb für diesen einen Durchlauf akzeptiert (`count 0 after reload -> trusted for this cycle`), damit keine Neulade-Schleife entsteht. Der nächste normale Durchlauf (etwa 20 Sekunden später) darf wieder neu laden. Eine Markierung, die älter als 60 Sekunden ist, wird ignoriert.
+
+Neu geladen wird nur, wenn der Auto-Modus an ist, kein Kassen-iframe offen ist und kein Kauf gerade läuft. Ist `sessionStorage` nicht verfügbar, wird nicht neu geladen.
+
 ## Die 0-€-Sperre
 
 Ein Kauf wird nur bestätigt, wenn beides gilt:
@@ -70,7 +80,7 @@ Ein Kauf wird nur bestätigt, wenn beides gilt:
 - jeder Artikel ist kostenlos; die Summe wird zusätzlich geprüft, wenn der Warenkorb eine anzeigt (sie muss dann genau 0 sein). Zeigt der Warenkorb keine Summe, reicht die Prüfung aller Artikel (ab 1.3.0)
 - jeder einzelne Artikelpreis in `item-price` bzw. `item-tile-price__final` ist genau 0 oder eine erkannte Gratis-Bezeichnung
 
-Als kostenlos gelten unter anderem `0,00 €`, `€0.00`, `Free`, `Kostenlos`, `Gratis`, `Inbegriffen`, `Enthalten` und `Included`.
+Als kostenlos gelten ein Betrag von genau 0 in jeder Währung und jedem Format sowie die Gratis-Bezeichnungen der Store-Sprachen. Beispiele: `0,00 €`, `€0.00`, `$0.00`, `£0.00`, `¥0`, `0円`, `₩0`, `R$ 0,00`, `0,00 zł`, `0 kr`, `CHF 0.00`, `₹0.00`, `NT$0`, `HK$0.00`, `₺0,00`, `Free`, `Kostenlos`, `Gratis`, `Gratuit`, `Gratuito`, `Grátis`, `Darmowe`, `Бесплатно`, `無料`, `免費`, `免费`, `무료`, `Ücretsiz`, `Zdarma`, `Ingyenes`. Ein Betrag über 0 ist nie kostenlos, etwa `$0.99`, `0,99 €` oder `¥100`. Was nicht sicher gelesen werden kann, führt zum Abbruch.
 
 Sofortiger Abbruch und Pause des Auto-Modus, wenn:
 
@@ -125,7 +135,7 @@ Die gebaute Datei ist `psn-free-checkout.user.js` im Repo-Wurzelverzeichnis.
 - Hülle `data-testid="confirm-purchase-button"` mit innerem `button[aria-label="Bestellen und bezahlen"]`
 - Bestätigung: `data-qa="order-confirmation-greeting"`, `order-number-value`, `order-confirmation-screen`
 
-Andere Sprachen und Store-Pfade `/xx-yy/` nutzen dieselben `data-testid`-Werte. Englische Beschriftungen der Kaufschaltfläche sind als Fallback hinterlegt. Wenn Sony die Kasse ändert und ein Artikelpreis nicht mehr gelesen werden kann, bricht das Skript ab und pausiert. Eine fehlende Summenzeile allein führt seit 1.3.0 nicht mehr zum Abbruch.
+Andere Sprachen und Store-Pfade `/xx-yy/` nutzen dieselben `data-testid`-Werte. Die Kaufschaltfläche wird primär über `confirm-purchase-button` (auch im Shadow DOM) gefunden; Beschriftungen in weiteren Sprachen sind nur ein Fallback. Die Warenkorb-Schaltfläche in der Kopfzeile wird über das Wort „Warenkorb“ in der jeweiligen Sprache erkannt, ersatzweise über ein `data-qa`/`data-testid` mit „cart“ in der Kopfzeile. Die Anzahl wird aus der Ziffer im Abzeichen oder in der `aria-label` gelesen. `@match` deckt `https://store.playstation.com/*` und `https://checkout.playstation.com/*` ab, also alle Regionen. Nach einer Bestellung geht das Skript über die `redirectUrl` oder den Locale-Pfad zurück in den Store; ist keine Locale bekannt, auf `https://store.playstation.com/`, das zur eigenen Region weiterleitet. Wenn Sony die Kasse ändert und ein Artikelpreis nicht mehr gelesen werden kann, bricht das Skript ab und pausiert. Eine fehlende Summenzeile allein führt seit 1.3.0 nicht mehr zum Abbruch.
 
 ## Entwicklung
 

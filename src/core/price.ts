@@ -18,44 +18,96 @@ export interface PriceFail {
 
 export type PriceParse = PriceOk | PriceFail;
 
-const FREE_LABELS = new Set([
-  "free",
+/**
+ * Free labels of the PlayStation Store in all supported store languages.
+ * Compared after lower-casing, NFKC normalisation and stripping punctuation.
+ */
+export const FREE_LABELS = new Set([
+  // German
   "kostenlos",
   "gratis",
+  "kostenfrei",
   "inbegriffen",
   "enthalten",
-  "included",
-  "kostenfrei",
   "im paket enthalten",
+  // English
+  "free",
+  "included",
+  "free of charge",
+  // French
+  "gratuit",
+  "gratuite",
+  "inclus",
+  "incluse",
+  // Spanish / Italian / Portuguese / Romanian
+  "gratuito",
+  "gratuita",
+  "grátis",
+  "incluido",
+  "incluida",
+  "incluso",
+  "inclusa",
+  "incluído",
+  "incluída",
+  "gratuită",
+  // Polish
+  "darmowe",
+  "darmowy",
+  "darmowa",
+  "bezpłatne",
+  "bezpłatny",
+  "bezplatne",
+  "bezpłatnie",
+  // Russian / Ukrainian
+  "бесплатно",
+  "бесплатный",
+  "безкоштовно",
+  // Japanese / Chinese / Korean
+  "無料",
+  "免費",
+  "免费",
+  "무료",
+  // Turkish
+  "ücretsiz",
+  // Czech / Slovak
+  "zdarma",
+  "zadarmo",
+  // Hungarian
+  "ingyenes",
+  // Dutch
+  "kosteloos",
+  // Nordic
+  "ilmainen",
+  "maksuton",
+  "kostnadsfri",
+  "kostnadsfritt",
+  // Greek
+  "δωρεάν",
+  // Arabic
+  "مجاني",
+  "مجانا",
+  "مجانًا",
+  "مجاناً",
+  // Thai / Vietnamese / Hebrew / Indonesian
+  "ฟรี",
+  "miễn phí",
+  "חינם",
 ]);
 
-const CURRENCY_WORDS = new Set([
-  "eur",
-  "usd",
-  "gbp",
-  "chf",
-  "pln",
-  "czk",
-  "sek",
-  "nok",
-  "dkk",
-  "aud",
-  "cad",
-  "nzd",
-  "jpy",
-  "brl",
-  "mxn",
-  "hkd",
-  "sgd",
-  "try",
-  "zar",
-  "inr",
-  "krw",
-  "twd",
-  "thb",
-  "aed",
-  "sar",
-]);
+const CURRENCY_WORDS = [
+  "eur", "usd", "gbp", "chf", "pln", "czk", "sek", "nok", "dkk", "isk", "aud", "cad", "nzd",
+  "jpy", "brl", "mxn", "hkd", "sgd", "twd", "krw", "cny", "rmb", "inr", "try", "zar", "thb",
+  "aed", "sar", "ils", "rub", "uah", "ron", "huf", "bgn", "hrk", "rsd", "myr", "idr", "php",
+  "vnd", "clp", "cop", "pen", "ars", "qar", "kwd", "bhd", "omr", "jod", "lbp", "egp", "mad",
+  "kzt", "pkr", "bdt", "lkr", "npr",
+  // local abbreviations
+  "zl", "zł", "kč", "kc", "ft", "lei", "kr", "rp", "rm", "tl", "dh", "sr", "qr", "bd", "kd",
+];
+
+const CURRENCY_SYMBOLS = "€$£¥₩₹₺₽₴₪₫฿₱₦₲₵₡₭₮¢﷼";
+
+/** Prefixed dollar variants, longest first. */
+const DOLLAR_PREFIXES = ["NT", "HK", "US", "NZ", "SG", "MX", "CA", "AU", "AR", "CL", "CO", "RD", "TT", "BZ", "R", "S", "A", "C", "Z"];
 
 const TAX_SUFFIXES = [
   "inkl. mwst.",
@@ -65,10 +117,31 @@ const TAX_SUFFIXES = [
   "incl vat",
   "inc. vat",
   "vat included",
+  "incl. tax",
+  "tax included",
+  "ttc",
+  "iva incl.",
+  "iva incluida",
+  "iva incluso",
+  "iva incluído",
+  "税込",
+  "含稅",
+  "含税",
+  "부가세 포함",
 ];
 
+/** Map Arabic-Indic, Eastern Arabic and full-width digits to ASCII. */
+function asciiDigits(text: string): string {
+  return text.replace(/[\u0660-\u0669\u06f0-\u06f9\uff10-\uff19]/g, (ch) => {
+    const code = ch.charCodeAt(0);
+    if (code >= 0xff10) return String(code - 0xff10);
+    if (code >= 0x06f0) return String(code - 0x06f0);
+    return String(code - 0x0660);
+  });
+}
+
 export function normalizePriceText(input: string): string {
-  return input
+  return asciiDigits(input.normalize("NFKC"))
     .replace(/[\u00a0\u202f\u2007\u2009\u2008]/g, " ")
     .replace(/[−–—]/g, "-")
     .replace(/\s+/g, " ")
@@ -76,9 +149,9 @@ export function normalizePriceText(input: string): string {
 }
 
 function stripTaxSuffix(text: string): string {
-  let lower = text.toLowerCase();
+  const lower = text.toLowerCase();
   for (const suffix of TAX_SUFFIXES) {
-    if (lower.endsWith(suffix)) {
+    if (lower.endsWith(suffix) && lower.length > suffix.length) {
       return text.slice(0, text.length - suffix.length).trim();
     }
   }
@@ -88,19 +161,29 @@ function stripTaxSuffix(text: string): string {
 function freeLabelOf(text: string): string | null {
   const cleaned = text
     .toLowerCase()
-    .replace(/[€$£¥]/g, " ")
-    .replace(/[^a-zäöüß\s]/g, " ")
+    .replace(/[\p{P}\p{S}\p{Sc}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (FREE_LABELS.has(cleaned)) return cleaned;
   return null;
 }
 
+function escapeRe(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const WORD_RE = new RegExp(
+  `(^|[^\\p{L}])(${CURRENCY_WORDS.map(escapeRe).sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}])`,
+  "giu",
+);
+const SYMBOL_RE = new RegExp(`[${CURRENCY_SYMBOLS.replace(/[-\]\\^]/g, "\\$&")}]`, "g");
+const DOLLAR_PREFIX_RE = new RegExp(`(^|[^A-Za-z])(${DOLLAR_PREFIXES.join("|")})\\s?\\$`, "gi");
+
 function stripCurrencies(text: string): string {
-  let out = text.replace(/[€$£¥]/g, " ");
-  out = out.replace(/\b([A-Za-z]{3})\b/g, (word) =>
-    CURRENCY_WORDS.has(word.toLowerCase()) ? " " : word,
-  );
+  let out = text.replace(DOLLAR_PREFIX_RE, "$1 ");
+  out = out.replace(SYMBOL_RE, " ");
+  out = out.replace(/[円圓원元]/g, " ");
+  out = out.replace(WORD_RE, "$1 ");
   return out.replace(/\s+/g, " ").trim();
 }
 
@@ -119,7 +202,7 @@ export function parsePrice(input: string | null | undefined): PriceParse {
     return { ok: false, reason: "empty price text", raw };
   }
 
-  if (/^(ab|from|starting at)\b/i.test(text)) {
+  if (/^(ab|from|starting at|à partir de|a partir de|desde|da|od|от|vanaf|från|fra)\b/i.test(text)) {
     return { ok: false, reason: "price is a range or starting price", raw };
   }
 
@@ -130,26 +213,27 @@ export function parsePrice(input: string | null | undefined): PriceParse {
 
   const negative =
     /^\s*-/.test(text) ||
-    /-\s*[€$£¥]/.test(text) ||
+    new RegExp(`-\\s*[${CURRENCY_SYMBOLS}]`).test(text) ||
     /(^|[\s(])-\s*\d/.test(text) ||
     /\d\s*-$/.test(text) ||
     /^\(.*\d.*\)$/.test(text);
 
   let numeric = stripCurrencies(text);
   numeric = numeric.replace(/[()]/g, " ").replace(/\s+/g, " ").trim();
-  numeric = numeric.replace(/^-+\s*/, "").replace(/\s*-+$/, "").trim();
+  numeric = numeric.replace(/^-+s*/, "").replace(/\s*-+$/, "").trim();
 
   if (!numeric) {
     return { ok: false, reason: "no numeric amount", raw };
   }
-  if (/[A-Za-zÄÖÜäöüß]/.test(numeric)) {
+  if (/\p{L}/u.test(numeric)) {
     return { ok: false, reason: "unrecognized price text", raw };
   }
-  if (!/^\d[\d\s.,]*$/.test(numeric)) {
+  if (!/^\d[\d\s.,'’]*$/.test(numeric)) {
     return { ok: false, reason: "unrecognized price text", raw };
   }
 
-  const compact = numeric.replace(/\s/g, "");
+  // Apostrophes are Swiss thousands separators (1'234.50).
+  const compact = numeric.replace(/[\s'’]/g, "");
   const amount = parseAmountToken(compact);
   if (amount == null || !Number.isFinite(amount)) {
     return { ok: false, reason: "could not parse amount", raw };
@@ -187,6 +271,9 @@ function parseAmountToken(token: string): number | null {
       const frac = parts.pop() as string;
       normalized = `${parts.join("")}.${frac}`;
     } else if (parts.length > 2 && parts.slice(1).every((part) => part.length === 3)) {
+      normalized = parts.join("");
+    } else if (parts.length > 2 && parts.slice(1).every((part) => part.length === 2 || part.length === 3)) {
+      // Indian grouping 1,00,000 — thousands only
       normalized = parts.join("");
     } else {
       return null;

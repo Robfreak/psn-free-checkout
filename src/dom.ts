@@ -56,12 +56,37 @@ export function isDeniedClick(text: string): boolean {
   return DENY_CLICK_TEXT.some((label) => hay.includes(label));
 }
 
+function cartButtonLabelOf(node: Element): string {
+  return [node.getAttribute("aria-label"), node.getAttribute("title"), visibleText(node)]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function looksLikeAddOrRemove(node: Element): boolean {
+  const ids = `${node.getAttribute("data-qa") || ""} ${node.getAttribute("data-testid") || ""}`.toLowerCase();
+  return /add|remove|delete/.test(ids);
+}
+
 export function findHeaderCartButton(): HTMLElement | null {
   const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
   for (const node of nodes) {
     if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
-    const label = node.getAttribute("aria-label") || "";
+    const label = node.getAttribute("aria-label") || node.getAttribute("title") || "";
     if (isCartButtonLabel(label)) return node;
+  }
+  // Language-independent fallback: a header/toolbar element whose data-qa/data-testid names the cart.
+  const fallback = Array.from(
+    document.querySelectorAll(
+      "[data-qa*='cart' i], [data-testid*='cart' i], [data-qa*='basket' i], [data-testid*='basket' i]",
+    ),
+  );
+  for (const node of fallback) {
+    const clickable = (node.matches("button, a, [role='button']") ? node : node.closest("button, a, [role='button']")) as HTMLElement | null;
+    if (!clickable || !isVisible(clickable) || looksLikeAddOrRemove(clickable) || looksLikeAddOrRemove(node)) continue;
+    const inHeader = Boolean(clickable.closest("header, nav, [role='banner'], [data-qa*='toolbar' i], [data-qa*='header' i]"));
+    if (!inHeader) continue;
+    if (isDeniedClick(cartButtonLabelOf(clickable))) continue;
+    return clickable;
   }
   return null;
 }
@@ -69,7 +94,8 @@ export function findHeaderCartButton(): HTMLElement | null {
 export function readHeaderCartCount(): number | null {
   const button = findHeaderCartButton();
   if (!button) return null;
-  return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
+  const label = [button.getAttribute("aria-label"), button.getAttribute("title")].filter(Boolean).join(" ");
+  return parseHeaderCartCount(label, visibleText(button));
 }
 
 export function findCartIframe(): HTMLIFrameElement | null {
@@ -105,7 +131,21 @@ export function collectCartItemText(): string {
 }
 
 
-const PRICE_TOKEN = /(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[€$£]\s?\d[\d.,]*|-?\d[\d.,]*\s?(€|eur|\$|£))/i;
+/**
+ * Summary labels meaning "total" (not subtotal) in the store languages.
+ * Only used by the text fallbacks; the primary source is data-testid=payment-summary-total-line.
+ */
+const TOTAL_LABEL_RE =
+  /^(gesamt|gesamtbetrag|summe|total|totale|totalt|totaal|razem|łącznie|итого|всего|разом|合計|總計|總額|总计|总额|합계|총|toplam|celkem|összesen|yhteensä|σύνολο|الإجمالي|المجموع|รวม|tổng)/i;
+const SUBTOTAL_RE = /^(zwischen|sub|sous|subtotale|subtotaal|podsuma|сумма|小計|小计|소계)/i;
+
+function isTotalLabel(text: string): boolean {
+  const t = text.replace(/\s+/g, " ").trim().toLowerCase();
+  if (SUBTOTAL_RE.test(t)) return false;
+  return TOTAL_LABEL_RE.test(t);
+}
+
+const PRICE_TOKEN = /(kostenlos|gratis|gratuit[oa]?|grátis|free|inbegriffen|enthalten|included|darmowe|бесплатно|無料|免費|免费|무료|ücretsiz|zdarma|ingyenes|-?[^\s\d]{0,4}\s?\d[\d.,]*\s?[^\s\d]{0,4})/i;
 
 function ownText(el: Element): string {
   let t = "";
@@ -145,7 +185,7 @@ export function collectTotalText(): string | null {
   // 3) Any summary line labelled "Gesamt"/"Total" (not "Zwischensumme"/"Subtotal"/"Guthaben"/"Wallet").
   for (const label of queryAll(['[data-testid="payment-summary-line-label"]'])) {
     const l = visibleText(label).toLowerCase();
-    if (!/^(gesamt|total)/.test(l)) continue;
+    if (!isTotalLabel(l)) continue;
     const parent = label.parentElement;
     const value = parent ? queryFirst(SELECTORS.totalValue, parent) : null;
     const text = visibleText(value);
@@ -155,7 +195,7 @@ export function collectTotalText(): string | null {
   //    walking up to 3 ancestors to find a price-looking text next to it. Includes open shadow roots.
   for (const el of allElementsDeep()) {
     const own = ownText(el);
-    if (!/^(gesamt|total|gesamtbetrag|summe)\b/i.test(own)) continue;
+    if (!isTotalLabel(own)) continue;
     let node: Element | null = el;
     for (let depth = 0; depth < 3 && node; depth++) {
       const parent: Element | null = node.parentElement;
@@ -175,7 +215,7 @@ export function describeTotalArea(): string {
   const all = allElementsDeep();
   const shadows = all.filter((e) => (e as HTMLElement).shadowRoot).length;
   const hits = all
-    .filter((e) => /gesamt|total|summe|€|kostenlos|bestellen/i.test(ownText(e)))
+    .filter((e) => /gesamt|total|summe|totale|razem|итого|合計|總計|总计|합계|[€$£¥₩₹₺]|kostenlos|free|bestellen|order/i.test(ownText(e)))
     .slice(0, 15)
     .map((e) => {
       const tid = e.getAttribute("data-testid") || e.getAttribute("data-qa") || "";
@@ -382,9 +422,17 @@ export function readRedirectUrl(): string | null {
   return null;
 }
 
-export function storeLocalePath(): string {
+/** Store locale from the path (/xx-yy/) or the checkout ?locale=xx-YY parameter; null if unknown. */
+export function storeLocalePath(): string | null {
   const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
-  return match ? match[1].toLowerCase() : "de-de";
+  if (match) return match[1].toLowerCase();
+  try {
+    const locale = new URL(location.href).searchParams.get("locale");
+    if (locale && /^[a-z]{2}[-_][a-z]{2}$/i.test(locale)) return locale.replace("_", "-").toLowerCase();
+  } catch {
+    /* ignore */
+  }
+  return null;
 }
 
 export function safeClick(el: HTMLElement | null): boolean {

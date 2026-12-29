@@ -6,7 +6,7 @@ Die Installation erfolgt aus der Rohdatei:
 
 `https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js`
 
-Aktuelle Version: **1.1.0**
+Aktuelle Version: **1.2.0**
 
 ## Warnung
 
@@ -18,12 +18,14 @@ Das Skript kauft nichts, solange der Auto-Modus aus ist. Nach der Installation b
 
 1. Tampermonkey oder Violentmonkey im Browser installieren.
 2. Die Datei `psn-free-checkout.user.js` über die Roh-URL öffnen und die Installation bestätigen.
-3. Unter Tampermonkey prüfen, dass das Skript auch in iframes laufen darf. Die Kasse liegt in einem iframe von `checkout.playstation.com`. Das Skript setzt deshalb kein `@noframes`.
+3. Unter Tampermonkey prüfen, dass das Skript auch in iframes laufen darf und für `checkout.playstation.com` erlaubt ist. Die Kasse liegt in einem iframe von `checkout.playstation.com`. Das Skript setzt `@match https://checkout.playstation.com/*`, kein `@noframes` und `@run-at document-idle`.
 4. `https://store.playstation.com` öffnen und mit dem eigenen PlayStation-Konto anmelden.
 5. Kostenlose Artikel mit den gewohnten Store-Funktionen in den Warenkorb legen.
 6. Im schwebenden Panel **Start** drücken.
 
 Aktualisierungen kommen über `@downloadURL` / `@updateURL` von derselben Roh-URL.
+
+Die Adresse `https://checkout.playstation.com/unified/cart?...` als eigene Seite funktioniert nicht. Sie leitet auf eine Fehlerseite weiter. Der Warenkorb muss über die Schaltfläche in der Store-Kopfzeile geöffnet werden.
 
 ## Bedienung
 
@@ -36,9 +38,17 @@ Das Panel erscheint nur im obersten Fenster, auf `store.playstation.com` und auf
 - **Bestellungen** — Zähler der Sitzung
 - **Letzte Bestellung** — zuletzt gezählte Auftragsnummer
 - **Letzte Summe** — zuletzt gelesene Warenkorbsumme
-- **Protokoll** — die letzten etwa 20 Einträge
+- **Warenkorb-Fenster** — ob das Skript im Kassen-iframe innerhalb von 10 Sekunden nach dem Öffnen eine Meldung geschickt hat
+- **Protokoll** — die letzten etwa 80 Einträge aus Store-Seite und iframe
+- **Log kopieren** — kopiert das Protokoll in die Zwischenablage
 
-Einstellungen und der gemeinsame Zustand von Store-Seite und Kassen-iframe liegen in `GM_setValue` / `GM_getValue`. Ohne diese APIs nutzt das Skript `localStorage` unter `psn-free-checkout-v1`.
+Wenn das iframe nach 10 Sekunden keine Meldung schickt, zeigt das Panel:
+
+`Script läuft nicht im Warenkorb-Fenster – in Tampermonkey prüfen, ob checkout.playstation.com erlaubt ist`
+
+Jede Entscheidung steht zusätzlich in der Browser-Konsole mit dem Präfix `[PFC]`, zum Beispiel `[PFC] loaded in iframe https://checkout.playstation.com/unified/cart?...`.
+
+Einstellungen, Protokoll und die iframe-Meldung liegen in `GM_setValue` / `GM_getValue`, damit Store-Seite und Kassen-iframe denselben Zustand sehen. Ohne diese APIs nutzt das Skript `localStorage`.
 
 ## Ablauf
 
@@ -47,8 +57,8 @@ Der Pfad `https://store.playstation.com/de-de/cart` ist nicht der Warenkorb. Er 
 1. Im obersten Store-Fenster liest das Skript die Warenkorb-Schaltfläche. Bei gefülltem Warenkorb lautet die deutsche Beschriftung zum Beispiel `Du hast 10 Artikel in deinem Einkaufswagen.` Bei leerem Warenkorb steht dort nur `Einkaufswagen`.
 2. Ist die Anzahl größer als 0 und noch kein Kassen-iframe offen, klickt das Skript diese Schaltfläche.
 3. Der Klick öffnet das iframe `https://checkout.playstation.com/unified/cart?...`. Die Adresse des oberen Fensters wird dabei `/de-de/pages/cart/`. Die gesamte Kassenlogik läuft in diesem iframe.
-4. Das iframe wartet auf die Artikelkacheln und die Summenzeile, prüft jeden Artikelpreis und nur die Summe in `payment-summary-total-line`. Die Zeile `Dein Guthaben` ist nicht die Bestellsumme.
-5. Nur wenn Summe und jeder Artikel kostenlos sind, setzt das Skript das Pflichtkästchen `verification-oneCommerceSIEEWarnings` per Klick und klickt danach die innere Schaltfläche in `confirm-purchase-button`, sofern sie nicht deaktiviert ist.
+4. Das iframe wartet bis zu 20 Sekunden auf die Artikelkacheln und die Summenzeile, prüft jeden Artikelpreis und nur die Summe in `payment-summary-total-line`. Die Zeile `Dein Guthaben` ist nicht die Bestellsumme.
+5. Nur wenn Summe und jeder Artikel kostenlos sind, setzt das Skript das Pflichtkästchen `verification-oneCommerceSIEEWarnings` per Klick. Bleibt das Kästchen leer, klickt es zusätzlich die Beschriftung. Danach wartet es bis zu 5 Sekunden, bis die innere Schaltfläche in `confirm-purchase-button` aktiv ist, und klickt sie mit `click()`.
 6. Die Bestätigung erscheint im oberen Fenster unter `/post-purchase/order-confirmation/<Nummer>`. Das Skript zählt jede Auftragsnummer einmal, schreibt sie ins Panel und geht nach kurzer Pause zurück in den Store.
 
 Leerer Warenkorb: überspringen, Auto-Modus bleibt an.

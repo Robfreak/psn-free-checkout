@@ -8,7 +8,11 @@ import type { Lang } from "./i18n";
 
 export const STORAGE_KEY = "psn-free-checkout-v1";
 export const RUNTIME_KEY = "psn-free-checkout-runtime-v1";
+export const LOG_KEY = "psn-free-checkout-log-v1";
+export const HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
+export const CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
 export const SESSION_MARK = "psn-free-checkout-session-mark";
+export const LOG_LIMIT = 80;
 
 export interface Settings {
   lang: Lang;
@@ -28,6 +32,11 @@ export interface SessionState {
   log: string[];
   consecutiveErrors: number;
   purchaseClickedAt: number | null;
+}
+
+export interface IframeHeartbeat {
+  at: number;
+  href: string;
 }
 
 declare function GM_getValue<T>(key: string, fallback: T): T;
@@ -63,7 +72,7 @@ function readLocal<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
     if (!raw) return fallback;
-    return { ...fallback, ...JSON.parse(raw) } as T;
+    return JSON.parse(raw) as T;
   } catch {
     return fallback;
   }
@@ -124,20 +133,66 @@ export function loadSession(): SessionState {
     ...stored,
     purchases: Number(stored.purchases) || 0,
     countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
-    log: Array.isArray(stored.log) ? stored.log.slice(-20) : [],
+    log: loadLog(),
     consecutiveErrors: Number(stored.consecutiveErrors) || 0,
     purchaseClickedAt: stored.purchaseClickedAt ?? null,
   };
 }
 
 export function saveSession(session: SessionState): void {
-  writeShared(RUNTIME_KEY, { ...session, log: session.log.slice(-20) });
+  const { log: _log, ...rest } = session;
+  writeShared(RUNTIME_KEY, rest);
+}
+
+export function loadLog(): string[] {
+  const stored = readShared<unknown>(LOG_KEY, []);
+  return Array.isArray(stored) ? stored.filter((line) => typeof line === "string").slice(-LOG_LIMIT) : [];
+}
+
+export function appendLog(message: string): string[] {
+  const stamp = new Date().toLocaleTimeString();
+  const entry = `${stamp} ${message}`;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const next = [...loadLog(), entry].slice(-LOG_LIMIT);
+    writeShared(LOG_KEY, next);
+    const verify = loadLog();
+    if (verify.includes(entry)) return verify;
+  }
+  return loadLog();
+}
+
+export function clearLog(): void {
+  writeShared(LOG_KEY, []);
 }
 
 export function pushLog(session: SessionState, message: string): SessionState {
-  const stamp = new Date().toLocaleTimeString();
-  const log = [...session.log, `${stamp} ${message}`].slice(-20);
-  return { ...session, log };
+  return { ...session, log: appendLog(message) };
+}
+
+export function writeIframeHeartbeat(href: string): void {
+  writeShared(HEARTBEAT_KEY, { at: Date.now(), href } satisfies IframeHeartbeat);
+}
+
+export function loadIframeHeartbeat(): IframeHeartbeat | null {
+  const stored = readShared<Partial<IframeHeartbeat> | null>(HEARTBEAT_KEY, null);
+  if (!stored || typeof stored.at !== "number") return null;
+  return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
+}
+
+export function markCartOpened(at = Date.now()): number {
+  const current = loadCartOpenedAt();
+  if (current != null) return current;
+  writeShared(CART_OPENED_KEY, at);
+  return at;
+}
+
+export function loadCartOpenedAt(): number | null {
+  const stored = readShared<number | null>(CART_OPENED_KEY, null);
+  return typeof stored === "number" ? stored : null;
+}
+
+export function clearCartOpened(): void {
+  writeShared(CART_OPENED_KEY, null);
 }
 
 /** New browser session on the store origin resets the purchase counter. */
@@ -158,17 +213,20 @@ export function resetSessionIfNewStoreVisit(): SessionState {
   }
   const fresh = emptySession(sessionId);
   saveSession(fresh);
+  clearLog();
+  clearCartOpened();
   return fresh;
 }
 
 export function watchSharedState(onChange: () => void): void {
   try {
     if (typeof GM_addValueChangeListener === "function") {
-      GM_addValueChangeListener(RUNTIME_KEY, () => onChange());
-      GM_addValueChangeListener(STORAGE_KEY, () => onChange());
+      for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY]) {
+        GM_addValueChangeListener(key, () => onChange());
+      }
     }
   } catch {
-    /* polling in the top frame covers managers without this API */
+    /* polling covers managers without this API */
   }
   window.setInterval(onChange, 1000);
 }

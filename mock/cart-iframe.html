@@ -14,7 +14,7 @@
       <span>Zwischensumme</span>
       <span>€0.00</span>
     </div>
-    <div data-testid="payment-summary-total-line">
+    <div class="line" data-testid="payment-summary-total-line">
       <span data-testid="payment-summary-line-label" id="total-label">Gesamt (2 Artikel)</span>
       <span data-testid="payment-summary-line-value" id="total-value">€0.00</span>
     </div>
@@ -23,7 +23,7 @@
       <span data-testid="wallet-balance">€0.00</span>
     </div>
 
-    <label class="verification-warning" for="verification-oneCommerceSIEEWarnings">
+    <label class="verification-warning" for="verification-oneCommerceSIEEWarnings" id="consent-label">
       Durch Aktivieren dieses Kästchens beantragst du sofortigen Zugriff auf deinen Kauf.
       <input id="verification-oneCommerceSIEEWarnings" class="verification-oneCommerceSIEEWarnings__checkbox" type="checkbox">
     </label>
@@ -52,27 +52,43 @@
           { name: "Beispielspiel", price: "Kostenlos" },
         ];
     const total = paid ? "€0.01" : "€0.00";
-    document.getElementById("total-value").textContent = total;
-    const list = document.getElementById("list");
-    for (const item of items) {
-      const tile = document.createElement("article");
-      tile.className = "tile";
-      tile.dataset.testid = "unified-cart-item-tile";
-      tile.innerHTML = `
-        <div data-testid="item-tile-name-text">${item.name}</div>
-        <div>
-          <span data-testid="item-price">${item.price}</span>
-          <span data-testid="item-tile-price__final">${item.price}</span>
-        </div>
-        <button type="button" aria-label="${item.name} aus dem Einkaufswagen entfernen">Entfernen</button>
-      `;
-      list.appendChild(tile);
-    }
+
+    // React often paints tiles and the total after the first idle callback.
+    window.setTimeout(() => {
+      document.getElementById("total-value").textContent = total;
+      const list = document.getElementById("list");
+      for (const item of items) {
+        const tile = document.createElement("article");
+        tile.className = "tile";
+        tile.dataset.testid = "unified-cart-item-tile";
+        tile.innerHTML = `
+          <div data-testid="item-tile-name-text">${item.name}</div>
+          <div>
+            <span data-testid="item-price">${item.price}</span>
+            <span data-testid="item-tile-price__final">${item.price}</span>
+          </div>
+          <button type="button" aria-label="${item.name} aus dem Einkaufswagen entfernen">Entfernen</button>
+        `;
+        list.appendChild(tile);
+      }
+    }, 300);
 
     const box = document.getElementById("verification-oneCommerceSIEEWarnings");
+    const label = document.getElementById("consent-label");
     const purchase = document.getElementById("purchase");
     const result = document.getElementById("result");
+    let viaLabel = false;
+    label.addEventListener("click", () => {
+      viaLabel = true;
+    });
     box.addEventListener("click", () => {
+      // Direct checkbox clicks are ignored, matching a React control that
+      // only commits after the label path. The script must click the label.
+      if (!viaLabel) {
+        box.checked = false;
+        purchase.disabled = true;
+        return;
+      }
       purchase.disabled = !box.checked;
     });
     purchase.addEventListener("click", () => {

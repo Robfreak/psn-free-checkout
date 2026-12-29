@@ -17,3 +17,8 @@ export {
   DEFAULT_MAX_PURCHASES,
 } from "./timing";
 export { parseHeaderCartCount, isCartButtonLabel } from "./cart-count";
+export {
+  iframeReportState,
+  IFRAME_HEARTBEAT_TIMEOUT_MS,
+  type IframeReportState,
+} from "./heartbeat";

@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.1.0
+// @version      1.2.0
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -292,6 +292,15 @@
     };
   }
 
+  // src/core/heartbeat.ts
+  var IFRAME_HEARTBEAT_TIMEOUT_MS = 1e4;
+  function iframeReportState(cartOpen, cartOpenedAt, heartbeatAt, now, timeoutMs = IFRAME_HEARTBEAT_TIMEOUT_MS) {
+    if (!cartOpen || cartOpenedAt == null) return "idle";
+    if (heartbeatAt != null && heartbeatAt >= cartOpenedAt) return "ok";
+    if (now - cartOpenedAt < timeoutMs) return "waiting";
+    return "missing";
+  }
+
   // src/core/timing.ts
   var MIN_INTERVAL_SEC = 15;
   var DEFAULT_INTERVAL_SEC = 20;
@@ -507,8 +516,7 @@
   function cartReady() {
     return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
   }
-  function tickConsentCheckboxes() {
-    let ticked = 0;
+  function consentBoxes() {
     const boxes = /* @__PURE__ */ new Set();
     for (const el of queryAll(SELECTORS.consentCheckbox)) {
       if (el instanceof HTMLInputElement) boxes.add(el);
@@ -518,15 +526,54 @@
       const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
       if (input instanceof HTMLInputElement) boxes.add(input);
     });
-    for (const box of boxes) {
-      if (box.type !== "checkbox" || box.checked || box.disabled) continue;
-      if (!isVisible(box) && !isVisible(box.closest("label") || box.parentElement)) continue;
-      box.click();
-      ticked += 1;
-    }
-    return ticked;
+    return [...boxes].filter((box) => box.type === "checkbox");
   }
-  function findPurchaseButton() {
+  function labelFor(box) {
+    if (box.id) {
+      const byFor = document.querySelector(`label[for="${CSS.escape(box.id)}"]`);
+      if (byFor instanceof HTMLElement) return byFor;
+    }
+    const closest = box.closest("label");
+    return closest instanceof HTMLElement ? closest : null;
+  }
+  function inspectConsentCheckboxes() {
+    const boxes = consentBoxes();
+    return {
+      found: boxes.length,
+      checked: boxes.filter((box) => box.checked).length,
+      ids: boxes.map((box) => box.id || box.className || "checkbox")
+    };
+  }
+  function tickConsentCheckboxes() {
+    const boxes = consentBoxes();
+    const result = {
+      found: boxes.length,
+      alreadyChecked: 0,
+      clicked: 0,
+      labelClicked: 0,
+      checkedAfter: 0
+    };
+    for (const box of boxes) {
+      if (box.disabled) continue;
+      if (!isVisible(box) && !isVisible(labelFor(box) || box.parentElement)) continue;
+      if (box.checked) {
+        result.alreadyChecked += 1;
+        continue;
+      }
+      box.click();
+      result.clicked += 1;
+      if (!box.checked) {
+        const label = labelFor(box);
+        if (label) {
+          label.click();
+          result.labelClicked += 1;
+        }
+      }
+    }
+    result.checkedAfter = consentBoxes().filter((box) => box.checked).length;
+    return result;
+  }
+  function inspectPurchaseButton() {
     const wrap = queryFirst(SELECTORS.confirmWrap);
     const inner = wrap?.querySelector('button[type="button"], button');
     const candidates = [];
@@ -539,13 +586,23 @@
       }
     });
     for (const button of candidates) {
-      const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`;
+      const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
       if (isDeniedClick(label)) continue;
-      if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
-      if (!isVisible(button)) continue;
-      return button;
+      const disabled = button.disabled || button.getAttribute("aria-disabled") === "true";
+      return {
+        found: true,
+        disabled,
+        visible: isVisible(button),
+        label,
+        button
+      };
     }
-    return null;
+    return { found: false, disabled: true, visible: false, label: "", button: null };
+  }
+  function findPurchaseButton() {
+    const state = inspectPurchaseButton();
+    if (!state.button || state.disabled || !state.visible) return null;
+    return state.button;
   }
   function detectVisibleBlocker() {
     const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]'));
@@ -607,7 +664,10 @@
       completed: "Bestellungen",
       lastOrder: "Letzte Bestellung",
       lastTotal: "Letzte Summe",
+      cartFrame: "Warenkorb-Fenster",
       log: "Protokoll",
+      copyLog: "Log kopieren",
+      copied: "Log kopiert",
       langToggle: "EN",
       idle: "Aus \u2014 Auto-Modus startet erst nach Start",
       running: "L\xE4uft",
@@ -620,6 +680,10 @@
       password: "Passwort verlangt \u2014 bitte selbst fortfahren",
       payment: "Zahlung oder Karteneingabe verlangt \u2014 gestoppt",
       captcha: "CAPTCHA erkannt \u2014 gestoppt",
+      iframeIdle: "\u2014",
+      iframeWaiting: "warte auf Meldung \u2026",
+      iframeOk: "gemeldet",
+      iframeMissing: "Script l\xE4uft nicht im Warenkorb-Fenster \u2013 in Tampermonkey pr\xFCfen, ob checkout.playstation.com erlaubt ist",
       none: "\u2014"
     },
     en: {
@@ -632,7 +696,10 @@
       completed: "Orders",
       lastOrder: "Last order",
       lastTotal: "Last total",
+      cartFrame: "Cart frame",
       log: "Log",
+      copyLog: "Copy log",
+      copied: "Log copied",
       langToggle: "DE",
       idle: "Off \u2014 auto mode stays off until Start",
       running: "Running",
@@ -645,6 +712,10 @@
       password: "Password required \u2014 continue yourself",
       payment: "Payment or card entry required \u2014 stopped",
       captcha: "CAPTCHA detected \u2014 stopped",
+      iframeIdle: "\u2014",
+      iframeWaiting: "waiting for report\u2026",
+      iframeOk: "reported",
+      iframeMissing: "Script is not running in the cart frame \u2013 check in Tampermonkey whether checkout.playstation.com is allowed",
       none: "\u2014"
     }
   };
@@ -689,30 +760,35 @@
     }
     return shadow2;
   }
-  function renderPanel(shadow2, settings2, session2, status) {
+  function renderPanel(shadow2, settings2, session2, status, iframeStatus, iframeMissing2) {
     const lang = settings2.lang;
     setText(shadow2, "pfc-title", t(lang, "title"));
     setText(shadow2, "pfc-start", t(lang, "start"));
     setText(shadow2, "pfc-stop", t(lang, "stop"));
     setText(shadow2, "pfc-lang", t(lang, "langToggle"));
+    setText(shadow2, "pfc-copy", t(lang, "copyLog"));
     setText(shadow2, "pfc-status-label", t(lang, "status"));
     setText(shadow2, "pfc-interval-label", t(lang, "interval"));
     setText(shadow2, "pfc-max-label", t(lang, "maxPurchases"));
     setText(shadow2, "pfc-count-label", t(lang, "completed"));
     setText(shadow2, "pfc-order-label", t(lang, "lastOrder"));
     setText(shadow2, "pfc-total-label", t(lang, "lastTotal"));
+    setText(shadow2, "pfc-frame-label", t(lang, "cartFrame"));
     setText(shadow2, "pfc-log-label", t(lang, "log"));
     setText(shadow2, "pfc-status", status);
     setText(shadow2, "pfc-count", String(session2.purchases));
     setText(shadow2, "pfc-order", session2.lastOrderNumber || t(lang, "none"));
     setText(shadow2, "pfc-total", session2.lastTotal || t(lang, "none"));
+    setText(shadow2, "pfc-frame", iframeStatus);
+    const frame = shadow2.getElementById("pfc-frame");
+    if (frame) frame.classList.toggle("warn", iframeMissing2);
     const interval = shadow2.getElementById("pfc-interval");
     if (interval && document.activeElement !== interval) interval.value = String(settings2.intervalSec);
     const max = shadow2.getElementById("pfc-max");
     if (max && document.activeElement !== max) max.value = String(settings2.maxPurchases);
-    const log2 = shadow2.getElementById("pfc-log");
-    if (log2) {
-      log2.textContent = session2.log.length ? session2.log.join("\n") : t(lang, "none");
+    const log = shadow2.getElementById("pfc-log");
+    if (log) {
+      log.textContent = session2.log.length ? session2.log.join("\n") : t(lang, "none");
     }
     const start2 = shadow2.getElementById("pfc-start");
     const stop2 = shadow2.getElementById("pfc-stop");
@@ -727,6 +803,7 @@
     shadow2.getElementById("pfc-start")?.addEventListener("click", () => handlers.onStart());
     shadow2.getElementById("pfc-stop")?.addEventListener("click", () => handlers.onStop());
     shadow2.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
+    shadow2.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
     shadow2.getElementById("pfc-interval")?.addEventListener("change", (event) => {
       const value = Number(event.target.value);
       handlers.onInterval(value);
@@ -741,7 +818,7 @@
     <style>
       :host { all: initial; }
       #pfc-panel {
-        width: 280px;
+        width: 320px;
         font: 12px/1.4 system-ui, sans-serif;
         color: #f4f7fb;
         background: #0f1724;
@@ -763,7 +840,7 @@
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang { background: #31425c; }
+      #pfc-lang, #pfc-copy { background: #31425c; }
       input {
         width: 64px;
         background: #182334;
@@ -774,9 +851,10 @@
       }
       .muted { color: #9db0c9; }
       #pfc-status { font-weight: 600; }
+      #pfc-frame.warn { color: #ffb4b4; font-weight: 600; }
       #pfc-log {
         white-space: pre-wrap;
-        max-height: 140px;
+        max-height: 180px;
         overflow: auto;
         background: #0b1220;
         border-radius: 6px;
@@ -793,6 +871,7 @@
       <div class="row">
         <button id="pfc-start" type="button"></button>
         <button id="pfc-stop" type="button"></button>
+        <button id="pfc-copy" type="button"></button>
       </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
@@ -800,6 +879,7 @@
       <div class="row"><span class="muted" id="pfc-count-label"></span><span id="pfc-count"></span></div>
       <div class="row"><span class="muted" id="pfc-order-label"></span><span id="pfc-order"></span></div>
       <div class="row"><span class="muted" id="pfc-total-label"></span><span id="pfc-total"></span></div>
+      <div class="row"><span class="muted" id="pfc-frame-label"></span><span id="pfc-frame" class="grow"></span></div>
       <div class="muted" id="pfc-log-label"></div>
       <pre id="pfc-log"></pre>
     </div>
@@ -809,7 +889,11 @@
   // src/storage.ts
   var STORAGE_KEY = "psn-free-checkout-v1";
   var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
+  var LOG_KEY = "psn-free-checkout-log-v1";
+  var HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
+  var CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
   var SESSION_MARK = "psn-free-checkout-session-mark";
+  var LOG_LIMIT = 80;
   function emptySession(sessionId = "") {
     return {
       sessionId,
@@ -827,7 +911,7 @@
     try {
       const raw = localStorage.getItem(key);
       if (!raw) return fallback;
-      return { ...fallback, ...JSON.parse(raw) };
+      return JSON.parse(raw);
     } catch {
       return fallback;
     }
@@ -878,18 +962,56 @@
       ...stored,
       purchases: Number(stored.purchases) || 0,
       countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
-      log: Array.isArray(stored.log) ? stored.log.slice(-20) : [],
+      log: loadLog(),
       consecutiveErrors: Number(stored.consecutiveErrors) || 0,
       purchaseClickedAt: stored.purchaseClickedAt ?? null
     };
   }
   function saveSession(session2) {
-    writeShared(RUNTIME_KEY, { ...session2, log: session2.log.slice(-20) });
+    const { log: _log, ...rest } = session2;
+    writeShared(RUNTIME_KEY, rest);
+  }
+  function loadLog() {
+    const stored = readShared(LOG_KEY, []);
+    return Array.isArray(stored) ? stored.filter((line) => typeof line === "string").slice(-LOG_LIMIT) : [];
+  }
+  function appendLog(message) {
+    const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString();
+    const entry = `${stamp} ${message}`;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const next = [...loadLog(), entry].slice(-LOG_LIMIT);
+      writeShared(LOG_KEY, next);
+      const verify = loadLog();
+      if (verify.includes(entry)) return verify;
+    }
+    return loadLog();
+  }
+  function clearLog() {
+    writeShared(LOG_KEY, []);
   }
   function pushLog(session2, message) {
-    const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString();
-    const log2 = [...session2.log, `${stamp} ${message}`].slice(-20);
-    return { ...session2, log: log2 };
+    return { ...session2, log: appendLog(message) };
+  }
+  function writeIframeHeartbeat(href) {
+    writeShared(HEARTBEAT_KEY, { at: Date.now(), href });
+  }
+  function loadIframeHeartbeat() {
+    const stored = readShared(HEARTBEAT_KEY, null);
+    if (!stored || typeof stored.at !== "number") return null;
+    return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
+  }
+  function markCartOpened(at = Date.now()) {
+    const current = loadCartOpenedAt();
+    if (current != null) return current;
+    writeShared(CART_OPENED_KEY, at);
+    return at;
+  }
+  function loadCartOpenedAt() {
+    const stored = readShared(CART_OPENED_KEY, null);
+    return typeof stored === "number" ? stored : null;
+  }
+  function clearCartOpened() {
+    writeShared(CART_OPENED_KEY, null);
   }
   function resetSessionIfNewStoreVisit() {
     let mark = "";
@@ -907,13 +1029,16 @@
     }
     const fresh = emptySession(sessionId);
     saveSession(fresh);
+    clearLog();
+    clearCartOpened();
     return fresh;
   }
   function watchSharedState(onChange) {
     try {
       if (typeof GM_addValueChangeListener === "function") {
-        GM_addValueChangeListener(RUNTIME_KEY, () => onChange());
-        GM_addValueChangeListener(STORAGE_KEY, () => onChange());
+        for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY]) {
+          GM_addValueChangeListener(key, () => onChange());
+        }
       }
     } catch {
     }
@@ -926,7 +1051,10 @@
   var timer = null;
   var busy = false;
   var shadow = null;
-  var iframeClicked = false;
+  var purchaseClicked = false;
+  var heartbeatTimer = null;
+  var sharedWatchStarted = false;
+  var sawCartIframe = false;
   function isTopWindow() {
     try {
       return window.top === window;
@@ -952,16 +1080,36 @@
     if (!isCheckoutHost()) return false;
     return /\/cart\b/i.test(location.pathname) || /\/unified\/cart\b/i.test(location.pathname);
   }
-  function log(message) {
-    session = pushLog(loadSession(), message);
-    saveSession(session);
+  function frameRole() {
+    if (isCartIframe()) return "iframe-cart";
+    if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) return "top-confirmation";
+    if (isTopWindow() && isStoreHost()) return "top-store";
+    if (isTopWindow() && isCheckoutHost()) return "top-checkout";
+    return isTopWindow() ? "top-other" : "iframe-other";
+  }
+  function cartWaitMs() {
+    return isTestHarness() ? 4e3 : 2e4;
+  }
+  function buttonWaitMs() {
+    return isTestHarness() ? 2e3 : 5e3;
+  }
+  function confirmWaitMs() {
+    return isTestHarness() ? 4e3 : 2e4;
+  }
+  function heartbeatTimeoutMs() {
+    return isTestHarness() ? 3e3 : IFRAME_HEARTBEAT_TIMEOUT_MS;
+  }
+  function debug(message) {
+    console.log(`[PFC] ${message}`);
+    session = pushLog(loadSession(), `[PFC] ${message}`);
     refreshPanel();
   }
   function refreshPanel() {
     if (!shadow) return;
     settings = loadSettings();
     session = loadSession();
-    renderPanel(shadow, settings, session, currentStatus());
+    session = { ...session, log: loadLog() };
+    renderPanel(shadow, settings, session, currentStatus(), iframeStatusText(), iframeMissing());
   }
   function localizeReason(reason, lang) {
     if (lang === "en") return reason;
@@ -973,12 +1121,32 @@
     if (!settings.running) return t(lang, "idle");
     return t(lang, "running");
   }
+  function currentIframeState() {
+    return iframeReportState(
+      Boolean(findCartIframe()),
+      loadCartOpenedAt(),
+      loadIframeHeartbeat()?.at ?? null,
+      Date.now(),
+      heartbeatTimeoutMs()
+    );
+  }
+  function iframeMissing() {
+    return isTopWindow() && isStoreHost() && currentIframeState() === "missing";
+  }
+  function iframeStatusText() {
+    const lang = settings.lang;
+    const state = isTopWindow() && isStoreHost() ? currentIframeState() : "idle";
+    if (state === "ok") return t(lang, "iframeOk");
+    if (state === "waiting") return t(lang, "iframeWaiting");
+    if (state === "missing") return t(lang, "iframeMissing");
+    return t(lang, "iframeIdle");
+  }
   function pauseAuto(reason) {
     settings = { ...loadSettings(), running: false };
     session = { ...loadSession(), pausedReason: reason, consecutiveErrors: 0, purchaseClickedAt: null };
     saveSettings(settings);
     saveSession(session);
-    log(`${t(settings.lang, "blocked")}: ${localizeReason(reason, settings.lang)}`);
+    debug(`${t(settings.lang, "blocked")}: ${localizeReason(reason, settings.lang)}`);
     notifyUser(t(settings.lang, "title"), localizeReason(reason, settings.lang), settings.notifications);
     refreshPanel();
   }
@@ -1004,7 +1172,7 @@
     } catch (error) {
       session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
       saveSession(session);
-      log(`Fehler: ${error instanceof Error ? error.message : String(error)}`);
+      debug(`Fehler: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       busy = false;
       schedule();
@@ -1013,7 +1181,11 @@
   async function runCycle() {
     settings = loadSettings();
     session = loadSession();
-    if (!settings.running) return;
+    debug(`cycle on ${frameRole()} ${location.href}`);
+    if (!settings.running) {
+      debug("auto mode is off");
+      return;
+    }
     if (session.purchases >= settings.maxPurchases) {
       pauseAuto(t(settings.lang, "limit"));
       return;
@@ -1023,56 +1195,109 @@
       return;
     }
     if (isCartIframe()) {
-      await handleCartIframe();
+      await handleCartFrame();
       return;
     }
     if (isTopWindow() && isStoreHost()) {
       handleStoreTop();
+      return;
     }
+    debug(`no handler for ${frameRole()}`);
   }
   function handleStoreTop() {
     if (loadSession().purchaseClickedAt) {
       const blocker = detectVisibleBlocker();
       if (blocker) {
+        debug(`visible blocker on top page after click: ${blocker}`);
         pauseAuto(t(settings.lang, blocker));
         return;
       }
     }
-    if (findCartIframe()) return;
+    const iframe = findCartIframe();
+    if (iframe) {
+      const openedAt = markCartOpened();
+      const state = iframeReportState(
+        true,
+        openedAt,
+        loadIframeHeartbeat()?.at ?? null,
+        Date.now(),
+        heartbeatTimeoutMs()
+      );
+      debug(`cart iframe already open, heartbeat=${state}`);
+      if (state === "missing") debug(t(settings.lang, "iframeMissing"));
+      refreshPanel();
+      return;
+    }
+    clearCartOpened();
     const count = readHeaderCartCount();
     if (count == null) {
       session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
       saveSession(session);
-      log("Warenkorb-Schaltfl\xE4che nicht gefunden");
+      debug("header cart button not found");
       return;
     }
+    debug(`header cart count=${count}`);
     if (count <= 0) {
-      log(t(settings.lang, "empty"));
+      debug(t(settings.lang, "empty"));
       return;
     }
     const button = findHeaderCartButton();
     if (button && safeClick(button)) {
-      log(`Warenkorb ge\xF6ffnet (${count})`);
+      markCartOpened();
+      debug(`clicked header cart button (${count})`);
       return;
     }
     session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
     saveSession(session);
-    log("Warenkorb konnte nicht ge\xF6ffnet werden");
+    debug("header cart button click failed");
   }
-  async function handleCartIframe() {
-    if (session.purchaseClickedAt && Date.now() - session.purchaseClickedAt < 2e4) {
-      const blocker2 = detectVisibleBlocker();
-      if (blocker2) {
-        pauseAuto(t(settings.lang, blocker2));
-      }
+  function describePrices(itemPriceTexts, totalText) {
+    debug(`tiles found=${cartTiles().length}`);
+    itemPriceTexts.forEach((text, index) => {
+      const parsed = parsePrice(text);
+      debug(
+        parsed.ok ? `item ${index + 1} price "${text}" -> ${parsed.amount}` : `item ${index + 1} price "${text}" unparsed: ${parsed.reason}`
+      );
+    });
+    if (totalText == null) {
+      debug("total missing from payment-summary-total-line");
       return;
     }
-    if (!cartReady()) {
-      log("Warenkorb im iframe noch nicht lesbar");
+    const total = parsePrice(totalText);
+    debug(total.ok ? `total "${totalText}" -> ${total.amount}` : `total "${totalText}" unparsed: ${total.reason}`);
+  }
+  async function pollUntil(label, timeoutMs, check) {
+    const started = Date.now();
+    debug(`wait start: ${label}, timeout ${timeoutMs} ms`);
+    while (Date.now() - started < timeoutMs) {
+      if (check()) {
+        debug(`wait ok: ${label} after ${Date.now() - started} ms`);
+        return true;
+      }
+      await wait(isTestHarness() ? 80 : 200);
+    }
+    debug(`timeout: ${label} after ${timeoutMs} ms`);
+    return false;
+  }
+  async function handleCartFrame() {
+    writeIframeHeartbeat(location.href);
+    if (session.purchaseClickedAt && Date.now() - session.purchaseClickedAt < confirmWaitMs()) {
+      debug("purchase already clicked this cycle, checking blockers and confirmation");
+      await waitForConfirmationOrBlocker();
+      return;
+    }
+    const ready = await pollUntil("cart tiles and total", cartWaitMs(), () => cartReady());
+    if (!ready) {
+      debug(
+        `cart not ready: tiles=${cartTiles().length} prices=${collectItemPriceTexts().length} total=${collectTotalText() ?? "null"}`
+      );
+      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
+      saveSession(session);
       return;
     }
     const itemPriceTexts = collectItemPriceTexts();
     const totalText = collectTotalText();
+    describePrices(itemPriceTexts, totalText);
     session = { ...loadSession(), lastTotal: totalText };
     saveSession(session);
     const snapshot = {
@@ -1082,6 +1307,7 @@
       cartText: collectCartItemText()
     };
     const decision = decideFreeCart(snapshot);
+    debug(`free-cart decision=${decision.action} reason=${decision.reason}`);
     if (decision.action !== "checkout") {
       pauseAuto(decision.reason);
       return;
@@ -1092,44 +1318,85 @@
       itemPriceTexts: collectItemPriceTexts(),
       cartText: collectCartItemText()
     });
+    debug(`free-cart recheck=${again.action} reason=${again.reason}`);
     if (again.action !== "checkout") {
       pauseAuto(again.reason);
       return;
     }
-    log(`${t(settings.lang, "freeOk")} (${totalText})`);
-    tickConsentCheckboxes();
-    await wait(isTestHarness() ? 50 : 250);
+    debug(`${t(settings.lang, "freeOk")} (${totalText})`);
+    const consentBefore = inspectConsentCheckboxes();
+    debug(
+      `consent found=${consentBefore.found} checked=${consentBefore.checked} ids=${consentBefore.ids.join(",") || "none"}`
+    );
+    const tickResult = tickConsentCheckboxes();
+    debug(
+      `consent click: found=${tickResult.found} already=${tickResult.alreadyChecked} clicked=${tickResult.clicked} labelClicked=${tickResult.labelClicked} checkedAfter=${tickResult.checkedAfter}`
+    );
+    const enabled = await pollUntil("purchase button enabled", buttonWaitMs(), () => findPurchaseButton() != null);
+    const buttonState = inspectPurchaseButton();
+    debug(
+      `purchase button found=${buttonState.found} disabled=${buttonState.disabled} visible=${buttonState.visible} label="${buttonState.label}"`
+    );
+    if (!enabled) {
+      debug("timeout: inner purchase button stayed disabled or missing after consent");
+      return;
+    }
     const recheck = decideFreeCart({
       empty: false,
       totalText: collectTotalText(),
       itemPriceTexts: collectItemPriceTexts(),
       cartText: collectCartItemText()
     });
+    debug(`free-cart final check=${recheck.action} reason=${recheck.reason}`);
     if (recheck.action !== "checkout") {
       pauseAuto(recheck.reason);
       return;
     }
     const button = findPurchaseButton();
     if (!button) {
-      log("Kaufschaltfl\xE4che noch nicht bereit");
+      debug("purchase button disappeared before click");
       return;
     }
-    if (iframeClicked) return;
-    iframeClicked = true;
+    if (purchaseClicked) {
+      debug("purchase already clicked in this frame");
+      return;
+    }
+    purchaseClicked = true;
     session = { ...loadSession(), purchaseClickedAt: Date.now(), consecutiveErrors: 0 };
     saveSession(session);
     if (!safeClick(button)) {
-      iframeClicked = false;
+      purchaseClicked = false;
       pauseAuto("Kaufschaltfl\xE4che ist gesperrt");
       return;
     }
-    log("Bestellen und bezahlen geklickt");
-    await wait(isTestHarness() ? 200 : 1500);
-    const blocker = detectVisibleBlocker();
-    if (blocker) pauseAuto(t(settings.lang, blocker));
+    debug("purchase click done");
+    await waitForConfirmationOrBlocker();
+  }
+  async function waitForConfirmationOrBlocker() {
+    const started = Date.now();
+    const timeoutMs = confirmWaitMs();
+    debug(`wait start: confirmation or blocker, timeout ${timeoutMs} ms`);
+    while (Date.now() - started < timeoutMs) {
+      if (isOrderConfirmationPage()) {
+        debug(`confirmation detected in this frame after ${Date.now() - started} ms`);
+        return;
+      }
+      const blocker = detectVisibleBlocker();
+      if (blocker) {
+        debug(`visible blocker after click: ${blocker}`);
+        pauseAuto(t(settings.lang, blocker));
+        return;
+      }
+      await wait(isTestHarness() ? 80 : 250);
+    }
+    debug(
+      `timeout: no confirmation URL /post-purchase/order-confirmation/ and no data-qa=order-confirmation-greeting after ${timeoutMs} ms`
+    );
   }
   function handleConfirmation() {
+    clearCartOpened();
     const orderNumber = readOrderNumber() || location.pathname.split("/").pop() || "";
+    debug(`confirmation page, order=${orderNumber || "missing"}`);
     session = loadSession();
     if (orderNumber && !session.countedOrders.includes(orderNumber)) {
       session = {
@@ -1141,12 +1408,18 @@
         consecutiveErrors: 0
       };
       saveSession(session);
-      log(`Gratis-Checkout abgeschlossen (${session.purchases}), Bestellung ${orderNumber}`);
+      debug(`Gratis-Checkout abgeschlossen (${session.purchases}), Bestellung ${orderNumber}`);
+    } else {
+      debug(`order ${orderNumber || "missing"} already counted or empty`);
     }
     const target = readRedirectUrl() || `https://store.playstation.com/${storeLocalePath()}${STORE_LATEST_PATH}`;
     const delay = isTestHarness() ? 1600 : 2500;
+    debug(`returning to store in ${delay} ms: ${isTestHarness() ? "/de-de/pages/latest" : target}`);
     window.setTimeout(() => {
-      if (!loadSettings().running) return;
+      if (!loadSettings().running) {
+        debug("skip return to store because auto mode is off");
+        return;
+      }
       if (isTestHarness()) {
         location.assign("/de-de/pages/latest");
         return;
@@ -1162,8 +1435,8 @@
     session = { ...loadSession(), pausedReason: null, consecutiveErrors: 0, purchaseClickedAt: null };
     saveSettings(settings);
     saveSession(session);
-    iframeClicked = false;
-    log(t(settings.lang, "running"));
+    purchaseClicked = false;
+    debug(t(settings.lang, "running"));
     schedule(isTestHarness() ? 150 : 400);
   }
   function stop() {
@@ -1173,18 +1446,47 @@
     saveSession(session);
     if (timer != null) window.clearTimeout(timer);
     timer = null;
-    log(t(settings.lang, "stopped"));
+    debug(t(settings.lang, "stopped"));
+  }
+  async function copyLog() {
+    const text = loadLog().join("\n");
+    try {
+      await navigator.clipboard.writeText(text);
+      debug(t(loadSettings().lang, "copied"));
+    } catch (error) {
+      debug(`copy log failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  function startSharedWatch(onChange) {
+    if (sharedWatchStarted) return;
+    sharedWatchStarted = true;
+    watchSharedState(onChange);
+  }
+  function startIframeHeartbeat() {
+    writeIframeHeartbeat(location.href);
+    if (heartbeatTimer != null) return;
+    heartbeatTimer = window.setInterval(() => {
+      writeIframeHeartbeat(location.href);
+    }, 2e3);
   }
   function boot() {
     if (!document.documentElement) {
       document.addEventListener("DOMContentLoaded", () => boot(), { once: true });
       return;
     }
+    const frame = isTopWindow() ? "top" : "iframe";
+    console.log(`[PFC] loaded in ${frame} ${location.href}`);
     settings = loadSettings();
     if (isTopWindow() && isStoreHost()) {
       session = resetSessionIfNewStoreVisit();
     } else {
       session = loadSession();
+    }
+    debug(`loaded in ${frame} ${location.href}`);
+    debug(`frame role=${frameRole()} auto=${settings.running ? "on" : "off"}`);
+    if (isCartIframe() || !isTopWindow() && isCheckoutHost()) {
+      startIframeHeartbeat();
+      debug(`iframe heartbeat written for ${location.href}`);
     }
     if (isTopWindow() && (isStoreHost() || isCheckoutHost())) {
       shadow = ensurePanel({
@@ -1194,6 +1496,9 @@
           settings = { ...loadSettings(), lang: loadSettings().lang === "de" ? "en" : "de" };
           saveSettings(settings);
           refreshPanel();
+        },
+        onCopyLog: () => {
+          void copyLog();
         },
         onInterval: (value) => {
           settings = { ...loadSettings(), intervalSec: clampIntervalSec(value) };
@@ -1207,7 +1512,31 @@
         }
       });
       refreshPanel();
-      watchSharedState(() => refreshPanel());
+      startSharedWatch(() => {
+        settings = loadSettings();
+        refreshPanel();
+      });
+      window.setInterval(() => {
+        if (isStoreHost()) {
+          if (findCartIframe()) {
+            sawCartIframe = true;
+            markCartOpened();
+          } else if (sawCartIframe) {
+            sawCartIframe = false;
+            clearCartOpened();
+          }
+        }
+        refreshPanel();
+      }, 1e3);
+    }
+    if (isCartIframe()) {
+      startSharedWatch(() => {
+        settings = loadSettings();
+        if (settings.running && timer == null && !busy) {
+          debug("iframe saw auto mode on, starting cart checks");
+          schedule(isTestHarness() ? 150 : 300);
+        }
+      });
     }
     if (settings.running) schedule(isTestHarness() ? 200 : 700);
   }

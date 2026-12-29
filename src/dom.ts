@@ -117,8 +117,15 @@ export function cartReady(): boolean {
   return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
 }
 
-export function tickConsentCheckboxes(): number {
-  let ticked = 0;
+export interface ConsentTickResult {
+  found: number;
+  alreadyChecked: number;
+  clicked: number;
+  labelClicked: number;
+  checkedAfter: number;
+}
+
+function consentBoxes(): HTMLInputElement[] {
   const boxes = new Set<HTMLInputElement>();
   for (const el of queryAll(SELECTORS.consentCheckbox)) {
     if (el instanceof HTMLInputElement) boxes.add(el);
@@ -128,17 +135,68 @@ export function tickConsentCheckboxes(): number {
     const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
     if (input instanceof HTMLInputElement) boxes.add(input);
   });
-
-  for (const box of boxes) {
-    if (box.type !== "checkbox" || box.checked || box.disabled) continue;
-    if (!isVisible(box) && !isVisible(box.closest("label") || box.parentElement)) continue;
-    box.click();
-    ticked += 1;
-  }
-  return ticked;
+  return [...boxes].filter((box) => box.type === "checkbox");
 }
 
-export function findPurchaseButton(): HTMLButtonElement | null {
+function labelFor(box: HTMLInputElement): HTMLElement | null {
+  if (box.id) {
+    const byFor = document.querySelector(`label[for="${CSS.escape(box.id)}"]`);
+    if (byFor instanceof HTMLElement) return byFor;
+  }
+  const closest = box.closest("label");
+  return closest instanceof HTMLElement ? closest : null;
+}
+
+export function inspectConsentCheckboxes(): { found: number; checked: number; ids: string[] } {
+  const boxes = consentBoxes();
+  return {
+    found: boxes.length,
+    checked: boxes.filter((box) => box.checked).length,
+    ids: boxes.map((box) => box.id || box.className || "checkbox"),
+  };
+}
+
+export function tickConsentCheckboxes(): ConsentTickResult {
+  const boxes = consentBoxes();
+  const result: ConsentTickResult = {
+    found: boxes.length,
+    alreadyChecked: 0,
+    clicked: 0,
+    labelClicked: 0,
+    checkedAfter: 0,
+  };
+
+  for (const box of boxes) {
+    if (box.disabled) continue;
+    if (!isVisible(box) && !isVisible(labelFor(box) || box.parentElement)) continue;
+    if (box.checked) {
+      result.alreadyChecked += 1;
+      continue;
+    }
+    box.click();
+    result.clicked += 1;
+    if (!box.checked) {
+      const label = labelFor(box);
+      if (label) {
+        label.click();
+        result.labelClicked += 1;
+      }
+    }
+  }
+
+  result.checkedAfter = consentBoxes().filter((box) => box.checked).length;
+  return result;
+}
+
+export interface PurchaseButtonState {
+  found: boolean;
+  disabled: boolean;
+  visible: boolean;
+  label: string;
+  button: HTMLButtonElement | null;
+}
+
+export function inspectPurchaseButton(): PurchaseButtonState {
   const wrap = queryFirst(SELECTORS.confirmWrap);
   const inner = wrap?.querySelector('button[type="button"], button');
   const candidates: HTMLButtonElement[] = [];
@@ -152,13 +210,25 @@ export function findPurchaseButton(): HTMLButtonElement | null {
   });
 
   for (const button of candidates) {
-    const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`;
+    const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
     if (isDeniedClick(label)) continue;
-    if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
-    if (!isVisible(button)) continue;
-    return button;
+    const disabled = button.disabled || button.getAttribute("aria-disabled") === "true";
+    return {
+      found: true,
+      disabled,
+      visible: isVisible(button),
+      label,
+      button,
+    };
   }
-  return null;
+
+  return { found: false, disabled: true, visible: false, label: "", button: null };
+}
+
+export function findPurchaseButton(): HTMLButtonElement | null {
+  const state = inspectPurchaseButton();
+  if (!state.button || state.disabled || !state.visible) return null;
+  return state.button;
 }
 
 export type Blocker = "password" | "payment" | "captcha" | null;

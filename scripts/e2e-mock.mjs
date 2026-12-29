@@ -79,13 +79,19 @@ async function clickStart(page) {
 try {
   const free = await openStore(false);
   await clickStart(free.page);
-  await free.page.waitForURL(/order-confirmation\/MOCK-ORDER-1001/, { timeout: 12000 });
+  await free.page.waitForURL(/order-confirmation\/MOCK-ORDER-1001/, { timeout: 16000 });
   await free.page.waitForFunction(() => {
     const host = document.getElementById("psn-free-checkout-host");
     return host?.shadowRoot?.getElementById("pfc-count")?.textContent === "1";
   }, { timeout: 8000 });
   const order = await free.page.locator("#psn-free-checkout-host").locator("#pfc-order").textContent();
   if (order !== "MOCK-ORDER-1001") throw new Error(`Unexpected order number in panel: ${order}`);
+  const copyLabel = await free.page.locator("#psn-free-checkout-host").locator("#pfc-copy").textContent();
+  if (copyLabel !== "Log kopieren") throw new Error(`Missing copy-log button: ${copyLabel}`);
+  const freeLog = await free.page.locator("#psn-free-checkout-host").locator("#pfc-log").textContent();
+  if (!freeLog || !/loaded in iframe/.test(freeLog) || !/purchase click done/.test(freeLog)) {
+    throw new Error(`Free cart log missing iframe decisions: ${freeLog}`);
+  }
   await free.page.screenshot({
     path: join(artifactDir, "free_cart_checkout_completed.png"),
     fullPage: true,
@@ -97,9 +103,14 @@ try {
   await paid.page.waitForSelector("#cart-frame:not([hidden])", { timeout: 8000 });
   await paid.page.waitForFunction(() => {
     const host = document.getElementById("psn-free-checkout-host");
+    const frame = host?.shadowRoot?.getElementById("pfc-frame")?.textContent || "";
+    return /gemeldet|reported/i.test(frame);
+  }, { timeout: 8000 });
+  await paid.page.waitForFunction(() => {
+    const host = document.getElementById("psn-free-checkout-host");
     const status = host?.shadowRoot?.getElementById("pfc-status")?.textContent || "";
     return /pausiert|paused/i.test(status);
-  }, { timeout: 8000 });
+  }, { timeout: 10000 });
   if (paid.page.url().includes("order-confirmation")) {
     throw new Error("Paid cart reached the confirmation page.");
   }
@@ -114,6 +125,10 @@ try {
   }
   if (/passwort|password/i.test(status || "")) {
     throw new Error(`Paid cart paused with a false password block: ${status}`);
+  }
+  const paidLog = await paid.page.locator("#psn-free-checkout-host").locator("#pfc-log").textContent();
+  if (!paidLog || !/loaded in iframe/.test(paidLog) || !/item 2 price/.test(paidLog)) {
+    throw new Error(`Paid cart log missing iframe price decisions: ${paidLog}`);
   }
   await paid.page.screenshot({
     path: join(artifactDir, "paid_cart_aborted.png"),

@@ -5,6 +5,7 @@ export interface PanelHandlers {
   onStart: () => void;
   onStop: () => void;
   onLang: () => void;
+  onCopyLog: () => void;
   onInterval: (value: number) => void;
   onMaxPurchases: (value: number) => void;
 }
@@ -36,23 +37,31 @@ export function renderPanel(
   settings: Settings,
   session: SessionState,
   status: string,
+  iframeStatus: string,
+  iframeMissing: boolean,
 ): void {
   const lang = settings.lang;
   setText(shadow, "pfc-title", t(lang, "title"));
   setText(shadow, "pfc-start", t(lang, "start"));
   setText(shadow, "pfc-stop", t(lang, "stop"));
   setText(shadow, "pfc-lang", t(lang, "langToggle"));
+  setText(shadow, "pfc-copy", t(lang, "copyLog"));
   setText(shadow, "pfc-status-label", t(lang, "status"));
   setText(shadow, "pfc-interval-label", t(lang, "interval"));
   setText(shadow, "pfc-max-label", t(lang, "maxPurchases"));
   setText(shadow, "pfc-count-label", t(lang, "completed"));
   setText(shadow, "pfc-order-label", t(lang, "lastOrder"));
   setText(shadow, "pfc-total-label", t(lang, "lastTotal"));
+  setText(shadow, "pfc-frame-label", t(lang, "cartFrame"));
   setText(shadow, "pfc-log-label", t(lang, "log"));
   setText(shadow, "pfc-status", status);
   setText(shadow, "pfc-count", String(session.purchases));
   setText(shadow, "pfc-order", session.lastOrderNumber || t(lang, "none"));
   setText(shadow, "pfc-total", session.lastTotal || t(lang, "none"));
+  setText(shadow, "pfc-frame", iframeStatus);
+
+  const frame = shadow.getElementById("pfc-frame");
+  if (frame) frame.classList.toggle("warn", iframeMissing);
 
   const interval = shadow.getElementById("pfc-interval") as HTMLInputElement | null;
   if (interval && document.activeElement !== interval) interval.value = String(settings.intervalSec);
@@ -79,6 +88,7 @@ function bindPanel(shadow: ShadowRoot, handlers: PanelHandlers): void {
   shadow.getElementById("pfc-start")?.addEventListener("click", () => handlers.onStart());
   shadow.getElementById("pfc-stop")?.addEventListener("click", () => handlers.onStop());
   shadow.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
+  shadow.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
   shadow.getElementById("pfc-interval")?.addEventListener("change", (event) => {
     const value = Number((event.target as HTMLInputElement).value);
     handlers.onInterval(value);
@@ -94,7 +104,7 @@ function panelMarkup(): string {
     <style>
       :host { all: initial; }
       #pfc-panel {
-        width: 280px;
+        width: 320px;
         font: 12px/1.4 system-ui, sans-serif;
         color: #f4f7fb;
         background: #0f1724;
@@ -116,7 +126,7 @@ function panelMarkup(): string {
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang { background: #31425c; }
+      #pfc-lang, #pfc-copy { background: #31425c; }
       input {
         width: 64px;
         background: #182334;
@@ -127,9 +137,10 @@ function panelMarkup(): string {
       }
       .muted { color: #9db0c9; }
       #pfc-status { font-weight: 600; }
+      #pfc-frame.warn { color: #ffb4b4; font-weight: 600; }
       #pfc-log {
         white-space: pre-wrap;
-        max-height: 140px;
+        max-height: 180px;
         overflow: auto;
         background: #0b1220;
         border-radius: 6px;
@@ -146,6 +157,7 @@ function panelMarkup(): string {
       <div class="row">
         <button id="pfc-start" type="button"></button>
         <button id="pfc-stop" type="button"></button>
+        <button id="pfc-copy" type="button"></button>
       </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
@@ -153,6 +165,7 @@ function panelMarkup(): string {
       <div class="row"><span class="muted" id="pfc-count-label"></span><span id="pfc-count"></span></div>
       <div class="row"><span class="muted" id="pfc-order-label"></span><span id="pfc-order"></span></div>
       <div class="row"><span class="muted" id="pfc-total-label"></span><span id="pfc-total"></span></div>
+      <div class="row"><span class="muted" id="pfc-frame-label"></span><span id="pfc-frame" class="grow"></span></div>
       <div class="muted" id="pfc-log-label"></div>
       <pre id="pfc-log"></pre>
     </div>

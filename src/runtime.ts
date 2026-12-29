@@ -901,60 +901,156 @@ async function copyLog(): Promise<void> {
   }
 }
 
-/** Reads the PSN login cookie pdccws_p. Only Tampermonkey's cookie grant can read it (httpOnly). */
-async function readPdccwsToken(): Promise<string | null> {
+function pickPdccws(cookies: any): string | null {
+  if (!Array.isArray(cookies)) return null;
+  const hit = cookies.find((c) => c && c.name === "pdccws_p");
+  if (hit && typeof hit.value === "string" && hit.value) return hit.value;
+  return null;
+}
+
+async function gmCookieList(details: Record<string, string>): Promise<any[] | null> {
   const g = globalThis as any;
-  const fromList = (cookies: any): string | null => {
-    if (!Array.isArray(cookies) || !cookies.length) return null;
-    const hit = cookies.find((c) => c && c.name === "pdccws_p") || cookies[0];
-    return hit && typeof hit.value === "string" && hit.value ? hit.value : null;
-  };
   try {
     if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
-      const cookies = await g.GM.cookie.list({ name: "pdccws_p" });
-      const v = fromList(cookies);
-      if (v) return v;
-    } else if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
-      const v = await new Promise<string | null>((resolve) => {
-        try {
-          g.GM_cookie.list({ name: "pdccws_p" }, (cookies: any, err: any) =>
-            resolve(err ? null : fromList(cookies)),
-          );
-        } catch {
-          resolve(null);
-        }
-      });
-      if (v) return v;
+      const cookies = await g.GM.cookie.list(details);
+      return Array.isArray(cookies) ? cookies : null;
     }
-  } catch {
-    /* fall through to document.cookie */
+  } catch (error) {
+    debug(`GM.cookie.list failed: ${error instanceof Error ? error.message : String(error)}`);
   }
+  if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
+    return await new Promise<any[] | null>((resolve) => {
+      try {
+        g.GM_cookie.list(details, (cookies: any, err: any) => {
+          if (err) {
+            debug(`GM_cookie.list error: ${String(err)}`);
+            resolve(null);
+            return;
+          }
+          resolve(Array.isArray(cookies) ? cookies : null);
+        });
+      } catch (error) {
+        debug(`GM_cookie.list threw: ${error instanceof Error ? error.message : String(error)}`);
+        resolve(null);
+      }
+    });
+  }
+  return null;
+}
+
+/** Reads the PSN login cookie pdccws_p. Only Tampermonkey's cookie grant can read it (httpOnly). */
+async function readPdccwsToken(): Promise<{ token: string | null; how: string }> {
+  const g = globalThis as any;
+  const hasGmCookie = Boolean(
+    (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") ||
+      (g.GM_cookie && typeof g.GM_cookie.list === "function"),
+  );
+  if (!hasGmCookie) {
+    debug("token: no GM_cookie API (Tampermonkey Cookie-Zugriff nötig)");
+  }
+
+  const queries: Record<string, string>[] = [
+    { name: "pdccws_p", url: location.href },
+    { name: "pdccws_p", domain: ".playstation.com" },
+    { name: "pdccws_p", domain: "playstation.com" },
+    { name: "pdccws_p" },
+    { domain: ".playstation.com" },
+    { url: "https://store.playstation.com/" },
+    { url: "https://www.playstation.com/" },
+  ];
+
+  for (const details of queries) {
+    const cookies = await gmCookieList(details);
+    if (!cookies) continue;
+    const token = pickPdccws(cookies);
+    if (token) {
+      return {
+        token,
+        how: `GM_cookie ${JSON.stringify(details)} len=${token.length}`,
+      };
+    }
+  }
+
   const match = document.cookie.match(/(?:^|;\s*)pdccws_p=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
+  if (match) {
+    try {
+      const token = decodeURIComponent(match[1]);
+      if (token) return { token, how: `document.cookie len=${token.length}` };
+    } catch {
+      if (match[1]) return { token: match[1], how: `document.cookie raw len=${match[1].length}` };
+    }
+  }
+  return { token: null, how: hasGmCookie ? "GM_cookie empty" : "no API" };
+}
+
+function writeClipboard(text: string): boolean {
+  const g = globalThis as any;
+  if (typeof g.GM_setClipboard === "function") {
+    try {
+      g.GM_setClipboard(text, "text");
+      return true;
+    } catch {
+      try {
+        g.GM_setClipboard(text);
+        return true;
+      } catch {
+        /* fall through */
+      }
+    }
+  }
+  if (g.GM && typeof g.GM.setClipboard === "function") {
+    try {
+      g.GM.setClipboard(text);
+      return true;
+    } catch {
+      /* fall through */
+    }
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.left = "-9999px";
+    ta.style.top = "0";
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (ok) return true;
+  } catch {
+    /* fall through */
+  }
+  return false;
 }
 
 /** Copies pdccws_p to the clipboard. The value is never written to the log. */
 async function copyToken(): Promise<void> {
   const lang = loadSettings().lang;
-  const token = await readPdccwsToken();
+  debug("token: reading pdccws_p …");
+  const { token, how } = await readPdccwsToken();
   if (!token) {
-    debug(t(lang, "tokenMissing"));
+    debug(`${t(lang, "tokenMissing")} (${how})`);
     return;
   }
+  debug(`token: found (${how})`);
   const g = globalThis as any;
   try {
-    await navigator.clipboard.writeText(token);
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(token);
+      debug(t(lang, "tokenCopied"));
+      return;
+    }
+  } catch (error) {
+    debug(`clipboard API failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (writeClipboard(token)) {
     debug(t(lang, "tokenCopied"));
     return;
-  } catch {
-    /* try GM clipboard */
   }
-  if (typeof g.GM_setClipboard === "function") {
-    g.GM_setClipboard(token, "text");
-    debug(t(lang, "tokenCopied"));
-  } else {
-    debug("token copy failed");
-  }
+  debug("token copy failed — Zwischenablage blockiert");
 }
 
 function startSharedWatch(onChange: () => void): void {

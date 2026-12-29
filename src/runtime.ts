@@ -785,6 +785,19 @@ function stopBeforeCartClick(): boolean {
   return false;
 }
 
+/** A cart error after the purchase click means the order did not go through: forget the click and reload. */
+function recoverFromErrorAfterPurchase(): boolean {
+  if (isOrderConfirmationPage()) return false;
+  const error = detectCartError();
+  if (!error) return false;
+  debug(`cart error after purchase click: ${error.slice(0, 120)} -> reset click and reload`);
+  purchaseClicked = false;
+  session = { ...loadSession(), purchaseClickedAt: null };
+  saveSession(session);
+  requestCartErrorReload(error);
+  return true;
+}
+
 async function waitForConfirmationOrBlocker(): Promise<void> {
   const started = Date.now();
   const timeoutMs = confirmWaitMs();
@@ -800,6 +813,7 @@ async function waitForConfirmationOrBlocker(): Promise<void> {
       pauseAuto(t(settings.lang, blocker as StringKey));
       return;
     }
+    if (recoverFromErrorAfterPurchase()) return;
     await wait(isTestHarness() ? 80 : 250);
   }
   debug(
@@ -996,7 +1010,10 @@ export function boot(): void {
     });
     window.setInterval(() => {
       if (frameUnloading || !loadSettings().running) return;
-      if (purchaseRecentlySubmitted()) return;
+      if (purchaseRecentlySubmitted()) {
+        recoverFromErrorAfterPurchase();
+        return;
+      }
       stopOnCartError();
     }, isTestHarness() ? 150 : 1000);
   }

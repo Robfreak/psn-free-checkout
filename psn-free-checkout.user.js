@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.1
+// @version      1.4.2
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -2455,6 +2455,17 @@
     }
     return false;
   }
+  function recoverFromErrorAfterPurchase() {
+    if (isOrderConfirmationPage()) return false;
+    const error = detectCartError();
+    if (!error) return false;
+    debug(`cart error after purchase click: ${error.slice(0, 120)} -> reset click and reload`);
+    purchaseClicked = false;
+    session = { ...loadSession(), purchaseClickedAt: null };
+    saveSession(session);
+    requestCartErrorReload(error);
+    return true;
+  }
   async function waitForConfirmationOrBlocker() {
     const started = Date.now();
     const timeoutMs = confirmWaitMs();
@@ -2470,6 +2481,7 @@
         pauseAuto(t(settings.lang, blocker));
         return;
       }
+      if (recoverFromErrorAfterPurchase()) return;
       await wait(isTestHarness() ? 80 : 250);
     }
     debug(
@@ -2644,7 +2656,10 @@
       });
       window.setInterval(() => {
         if (frameUnloading || !loadSettings().running) return;
-        if (purchaseRecentlySubmitted()) return;
+        if (purchaseRecentlySubmitted()) {
+          recoverFromErrorAfterPurchase();
+          return;
+        }
         stopOnCartError();
       }, isTestHarness() ? 150 : 1e3);
     }

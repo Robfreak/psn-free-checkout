@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.3.0
+// @version      1.3.1
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -306,19 +306,29 @@
     };
     for (const box of boxes) {
       if (box.disabled) continue;
-      if (!isVisible(box) && !isVisible(labelFor(box) || box.parentElement)) continue;
       if (box.checked) {
         result.alreadyChecked += 1;
         continue;
       }
-      box.click();
-      result.clicked += 1;
+      try {
+        box.scrollIntoView({ block: "center" });
+      } catch {
+      }
+      const label = labelFor(box);
+      if (!isVisible(box) && label) {
+        label.click();
+        result.labelClicked += 1;
+      } else {
+        box.click();
+        result.clicked += 1;
+      }
+      if (!box.checked && label) {
+        label.click();
+        result.labelClicked += 1;
+      }
       if (!box.checked) {
-        const label = labelFor(box);
-        if (label) {
-          label.click();
-          result.labelClicked += 1;
-        }
+        box.click();
+        result.clicked += 1;
       }
     }
     result.checkedAfter = consentBoxes().filter((box) => box.checked).length;
@@ -329,17 +339,19 @@
     const inner = wrap?.querySelector('button[type="button"], button');
     const candidates = [];
     if (inner instanceof HTMLButtonElement) candidates.push(inner);
-    document.querySelectorAll("button[aria-label]").forEach((button) => {
-      if (!(button instanceof HTMLButtonElement)) return;
+    document.querySelectorAll("button, [role='button']").forEach((node) => {
+      const button = node instanceof HTMLButtonElement ? node : node.closest("button") || node;
+      if (!(button instanceof HTMLElement)) return;
       const aria = normalizeLabel(button.getAttribute("aria-label") || "");
-      if (PURCHASE_ARIA.some((label) => aria === label || aria.includes(label))) {
-        candidates.push(button);
+      const text = normalizeLabel(visibleText(button));
+      if (PURCHASE_ARIA.some((label) => aria.includes(label) || text === label || text.startsWith(label))) {
+        if (!candidates.includes(button)) candidates.push(button);
       }
     });
     for (const button of candidates) {
       const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
       if (isDeniedClick(label)) continue;
-      const disabled = button.disabled || button.getAttribute("aria-disabled") === "true";
+      const disabled = Boolean(button.disabled) || button.getAttribute("aria-disabled") === "true";
       return {
         found: true,
         disabled,
@@ -352,7 +364,7 @@
   }
   function findPurchaseButton() {
     const state = inspectPurchaseButton();
-    if (!state.button || state.disabled || !state.visible) return null;
+    if (!state.button || state.disabled) return null;
     return state.button;
   }
   function detectVisibleBlocker() {
@@ -401,6 +413,15 @@
     if (isDeniedClick(label)) return false;
     el.click();
     return true;
+  }
+  function describeButtons() {
+    const out = [];
+    document.querySelectorAll("button, [role='button'], input[type='submit']").forEach((b) => {
+      const el = b;
+      const tid = el.getAttribute("data-testid") || el.closest("[data-testid]")?.getAttribute("data-testid") || "";
+      out.push(`"${visibleText(el).slice(0, 40)}"|aria="${(el.getAttribute("aria-label") || "").slice(0, 40)}"|tid=${tid}|dis=${el.disabled || el.getAttribute("aria-disabled") === "true"}|vis=${isVisible(el)}`);
+    });
+    return `buttons(${out.length}): ${out.slice(0, 30).join(" ; ")}`;
   }
 
   // src/core/price.ts
@@ -1405,6 +1426,8 @@
     );
     if (!enabled) {
       debug("timeout: inner purchase button stayed disabled or missing after consent");
+      debug(describeButtons());
+      debug(describeTotalArea());
       return;
     }
     const recheck = decideFreeCart({

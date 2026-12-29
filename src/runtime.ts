@@ -1,4 +1,4 @@
-import { describeTotalArea } from "./dom";
+import { describeButtons, describeTotalArea } from "./dom";
 import { decideFreeCart } from "./core/decision";
 import { iframeReportState, IFRAME_HEARTBEAT_TIMEOUT_MS } from "./core/heartbeat";
 import { parsePrice } from "./core/price";
@@ -393,6 +393,8 @@ async function handleCartFrame(): Promise<void> {
   );
   if (!enabled) {
     debug("timeout: inner purchase button stayed disabled or missing after consent");
+    debug(describeButtons());
+    debug(describeTotalArea());
     return;
   }
 

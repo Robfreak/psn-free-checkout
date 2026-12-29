@@ -288,19 +288,26 @@ export interface PurchaseButtonState {
 }
 
 export function inspectPurchaseButton(): PurchaseButtonState {
-  const wrap = queryFirst(SELECTORS.confirmWrap);
-  const inner = wrap?.querySelector('button[type="button"], button');
   const candidates: HTMLButtonElement[] = [];
-  if (inner instanceof HTMLButtonElement) candidates.push(inner);
-  document.querySelectorAll("button, [role='button']").forEach((node) => {
-    const button = node instanceof HTMLButtonElement ? node : node.closest("button") || node;
-    if (!(button instanceof HTMLElement)) return;
-    const aria = normalizeLabel(button.getAttribute("aria-label") || "");
-    const text = normalizeLabel(visibleText(button));
-    if (PURCHASE_ARIA.some((label) => aria.includes(label) || text === label || text.startsWith(label))) {
-      if (!candidates.includes(button as HTMLButtonElement)) candidates.push(button as HTMLButtonElement);
-    }
-  });
+  const add = (el: Element) => {
+    if (el instanceof HTMLButtonElement && !candidates.includes(el)) candidates.push(el);
+  };
+  // The real button lives inside the wrapper's shadow root, so search deep (open shadow roots included).
+  const deep = allElementsDeep();
+  for (const wrap of deep.filter((el) => el.getAttribute("data-testid") === "confirm-purchase-button")) {
+    if (wrap instanceof HTMLButtonElement) add(wrap);
+    const inner: Element[] = [];
+    const sr = (wrap as HTMLElement).shadowRoot;
+    if (sr) allElementsDeep(sr, inner);
+    allElementsDeep(wrap, inner);
+    inner.filter((el) => el.tagName === "BUTTON").forEach(add);
+  }
+  for (const el of deep) {
+    if (el.tagName !== "BUTTON") continue;
+    const aria = normalizeLabel(el.getAttribute("aria-label") || "");
+    const text = normalizeLabel(visibleText(el));
+    if (PURCHASE_ARIA.some((label) => aria.includes(label) || text === label || text.startsWith(label))) add(el);
+  }
 
   for (const button of candidates) {
     const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
@@ -391,7 +398,7 @@ export function safeClick(el: HTMLElement | null): boolean {
 /** Debug: list every button in this frame (text, aria, testid, disabled). */
 export function describeButtons(): string {
   const out: string[] = [];
-  document.querySelectorAll("button, [role='button'], input[type='submit']").forEach((b) => {
+  allElementsDeep().filter((e) => e.matches("button, [role='button'], input[type='submit']")).forEach((b) => {
     const el = b as HTMLElement;
     const tid = el.getAttribute("data-testid") || el.closest("[data-testid]")?.getAttribute("data-testid") || "";
     out.push(`"${visibleText(el).slice(0, 40)}"|aria="${(el.getAttribute("aria-label") || "").slice(0, 40)}"|tid=${tid}|dis=${(el as HTMLButtonElement).disabled || el.getAttribute("aria-disabled") === "true"}|vis=${isVisible(el)}`);

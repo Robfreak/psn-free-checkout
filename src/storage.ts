@@ -123,7 +123,14 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
   return {
     lang: src.lang === "en" ? "en" : "de",
     intervalSec: clampIntervalSec(Number(src.intervalSec ?? DEFAULT_INTERVAL_SEC)),
-    maxPurchases: clampMaxPurchases(Number(src.maxPurchases ?? DEFAULT_MAX_PURCHASES)),
+    maxPurchases: clampMaxPurchases(
+      Number(
+        // Old default was 50; bump saved installs to the new default of 1500.
+        src.maxPurchases === 50 || src.maxPurchases === "50"
+          ? DEFAULT_MAX_PURCHASES
+          : (src.maxPurchases ?? DEFAULT_MAX_PURCHASES),
+      ),
+    ),
     running: src.running === true,
     notifications: src.notifications !== false,
   };

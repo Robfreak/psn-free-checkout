@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.5
+// @version      1.4.6
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -1404,7 +1404,7 @@
   var MIN_INTERVAL_SEC = 15;
   var DEFAULT_INTERVAL_SEC = 20;
   var MAX_INTERVAL_SEC = 300;
-  var DEFAULT_MAX_PURCHASES = 50;
+  var DEFAULT_MAX_PURCHASES = 1500;
   var BACKOFF_CAP_MS = 5 * 60 * 1e3;
   function clampIntervalSec(value) {
     if (!Number.isFinite(value)) return DEFAULT_INTERVAL_SEC;
@@ -1412,7 +1412,7 @@
   }
   function clampMaxPurchases(value) {
     if (!Number.isFinite(value)) return DEFAULT_MAX_PURCHASES;
-    return Math.min(500, Math.max(1, Math.round(value)));
+    return Math.min(1500, Math.max(1, Math.round(value)));
   }
   function jitteredDelayMs(intervalSec, rng = Math.random) {
     const base = clampIntervalSec(intervalSec);
@@ -1746,7 +1746,12 @@
     return {
       lang: src.lang === "en" ? "en" : "de",
       intervalSec: clampIntervalSec(Number(src.intervalSec ?? DEFAULT_INTERVAL_SEC)),
-      maxPurchases: clampMaxPurchases(Number(src.maxPurchases ?? DEFAULT_MAX_PURCHASES)),
+      maxPurchases: clampMaxPurchases(
+        Number(
+          // Old default was 50; bump saved installs to the new default of 1500.
+          src.maxPurchases === 50 || src.maxPurchases === "50" ? DEFAULT_MAX_PURCHASES : src.maxPurchases ?? DEFAULT_MAX_PURCHASES
+        )
+      ),
       running: src.running === true,
       notifications: src.notifications !== false
     };

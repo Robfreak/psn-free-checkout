@@ -1,7 +1,7 @@
 export const MIN_INTERVAL_SEC = 15;
 export const DEFAULT_INTERVAL_SEC = 20;
 export const MAX_INTERVAL_SEC = 300;
-export const DEFAULT_MAX_PURCHASES = 50;
+export const DEFAULT_MAX_PURCHASES = 1500;
 export const BACKOFF_CAP_MS = 5 * 60 * 1000;
 
 export function clampIntervalSec(value: number): number {
@@ -11,7 +11,7 @@ export function clampIntervalSec(value: number): number {
 
 export function clampMaxPurchases(value: number): number {
   if (!Number.isFinite(value)) return DEFAULT_MAX_PURCHASES;
-  return Math.min(500, Math.max(1, Math.round(value)));
+  return Math.min(1500, Math.max(1, Math.round(value)));
 }
 
 /**

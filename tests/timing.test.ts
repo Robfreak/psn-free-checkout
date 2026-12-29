@@ -64,8 +64,8 @@ describe("nextWaitMs", () => {
 });
 
 describe("clampMaxPurchases", () => {
-  it("defaults invalid values to 50", () => {
-    expect(clampMaxPurchases(Number.NaN)).toBe(50);
+  it("defaults invalid values to 1500", () => {
+    expect(clampMaxPurchases(Number.NaN)).toBe(1500);
   });
 
   it("keeps at least one purchase", () => {

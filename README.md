@@ -36,7 +36,7 @@ Das Panel erscheint nur im obersten Fenster, auf `store.playstation.com` und auf
 - **Start / Stopp** — Auto-Modus ein oder aus
 - **Status** — aus, laufend oder pausiert mit Grund
 - **Intervall** — Standard 20 Sekunden, mindestens 15 Sekunden. Der tatsächliche Abstand schwankt etwas (bei 20 s etwa 17–25 s).
-- **Max. Käufe** — Standard 50 abgeschlossene Gratis-Checkouts pro Browser-Sitzung
+- **Max. Käufe** — Standard 1500 abgeschlossene Gratis-Checkouts pro Browser-Sitzung
 - **Bestellungen** — Zähler der Sitzung
 - **Letzte Bestellung** — zuletzt gezählte Auftragsnummer
 - **Letzte Summe** — zuletzt gelesene Warenkorbsumme

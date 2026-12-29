@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.4
+// @version      1.4.5
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -15,6 +15,9 @@
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.notification
+// @grant        GM_cookie
+// @grant        GM.cookie
+// @grant        GM_setClipboard
 // @run-at       document-idle
 // @connect      none
 // @downloadURL  https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
@@ -1448,6 +1451,9 @@
       log: "Protokoll",
       copyLog: "Log kopieren",
       copied: "Log kopiert",
+      copyToken: "Token kopieren",
+      tokenCopied: "pdccws_p in die Zwischenablage kopiert",
+      tokenMissing: "pdccws_p nicht gefunden \u2014 bitte bei PlayStation eingeloggt sein",
       langToggle: "EN",
       idle: "Aus \u2014 Auto-Modus startet erst nach Start",
       running: "L\xE4uft",
@@ -1480,6 +1486,9 @@
       log: "Log",
       copyLog: "Copy log",
       copied: "Log copied",
+      copyToken: "Copy token",
+      tokenCopied: "pdccws_p copied to clipboard",
+      tokenMissing: "pdccws_p not found \u2014 please be signed in to PlayStation",
       langToggle: "DE",
       idle: "Off \u2014 auto mode stays off until Start",
       running: "Running",
@@ -1547,6 +1556,7 @@
     setText(shadow2, "pfc-stop", t(lang, "stop"));
     setText(shadow2, "pfc-lang", t(lang, "langToggle"));
     setText(shadow2, "pfc-copy", t(lang, "copyLog"));
+    setText(shadow2, "pfc-token", t(lang, "copyToken"));
     setText(shadow2, "pfc-status-label", t(lang, "status"));
     setText(shadow2, "pfc-interval-label", t(lang, "interval"));
     setText(shadow2, "pfc-max-label", t(lang, "maxPurchases"));
@@ -1584,6 +1594,7 @@
     shadow2.getElementById("pfc-stop")?.addEventListener("click", () => handlers.onStop());
     shadow2.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
     shadow2.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
+    shadow2.getElementById("pfc-token")?.addEventListener("click", () => handlers.onCopyToken());
     shadow2.getElementById("pfc-interval")?.addEventListener("change", (event) => {
       const value = Number(event.target.value);
       handlers.onInterval(value);
@@ -1620,7 +1631,7 @@
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang, #pfc-copy { background: #31425c; }
+      #pfc-lang, #pfc-copy, #pfc-token { background: #31425c; }
       input {
         width: 64px;
         background: #182334;
@@ -1652,6 +1663,9 @@
         <button id="pfc-start" type="button"></button>
         <button id="pfc-stop" type="button"></button>
         <button id="pfc-copy" type="button"></button>
+      </div>
+      <div class="row">
+        <button id="pfc-token" type="button" class="grow"></button>
       </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
@@ -2559,6 +2573,57 @@
       debug(`copy log failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  async function readPdccwsToken() {
+    const g = globalThis;
+    const fromList = (cookies) => {
+      if (!Array.isArray(cookies) || !cookies.length) return null;
+      const hit = cookies.find((c) => c && c.name === "pdccws_p") || cookies[0];
+      return hit && typeof hit.value === "string" && hit.value ? hit.value : null;
+    };
+    try {
+      if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
+        const cookies = await g.GM.cookie.list({ name: "pdccws_p" });
+        const v = fromList(cookies);
+        if (v) return v;
+      } else if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
+        const v = await new Promise((resolve) => {
+          try {
+            g.GM_cookie.list(
+              { name: "pdccws_p" },
+              (cookies, err) => resolve(err ? null : fromList(cookies))
+            );
+          } catch {
+            resolve(null);
+          }
+        });
+        if (v) return v;
+      }
+    } catch {
+    }
+    const match = document.cookie.match(/(?:^|;\s*)pdccws_p=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : null;
+  }
+  async function copyToken() {
+    const lang = loadSettings().lang;
+    const token = await readPdccwsToken();
+    if (!token) {
+      debug(t(lang, "tokenMissing"));
+      return;
+    }
+    const g = globalThis;
+    try {
+      await navigator.clipboard.writeText(token);
+      debug(t(lang, "tokenCopied"));
+      return;
+    } catch {
+    }
+    if (typeof g.GM_setClipboard === "function") {
+      g.GM_setClipboard(token, "text");
+      debug(t(lang, "tokenCopied"));
+    } else {
+      debug("token copy failed");
+    }
+  }
   function startSharedWatch(onChange) {
     if (sharedWatchStarted) return;
     sharedWatchStarted = true;
@@ -2601,6 +2666,9 @@
         },
         onCopyLog: () => {
           void copyLog();
+        },
+        onCopyToken: () => {
+          void copyToken();
         },
         onInterval: (value) => {
           settings = { ...loadSettings(), intervalSec: clampIntervalSec(value) };

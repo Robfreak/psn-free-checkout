@@ -6,6 +6,7 @@ export interface PanelHandlers {
   onStop: () => void;
   onLang: () => void;
   onCopyLog: () => void;
+  onCopyToken: () => void;
   onInterval: (value: number) => void;
   onMaxPurchases: (value: number) => void;
 }
@@ -46,6 +47,7 @@ export function renderPanel(
   setText(shadow, "pfc-stop", t(lang, "stop"));
   setText(shadow, "pfc-lang", t(lang, "langToggle"));
   setText(shadow, "pfc-copy", t(lang, "copyLog"));
+  setText(shadow, "pfc-token", t(lang, "copyToken"));
   setText(shadow, "pfc-status-label", t(lang, "status"));
   setText(shadow, "pfc-interval-label", t(lang, "interval"));
   setText(shadow, "pfc-max-label", t(lang, "maxPurchases"));
@@ -89,6 +91,7 @@ function bindPanel(shadow: ShadowRoot, handlers: PanelHandlers): void {
   shadow.getElementById("pfc-stop")?.addEventListener("click", () => handlers.onStop());
   shadow.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
   shadow.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
+  shadow.getElementById("pfc-token")?.addEventListener("click", () => handlers.onCopyToken());
   shadow.getElementById("pfc-interval")?.addEventListener("change", (event) => {
     const value = Number((event.target as HTMLInputElement).value);
     handlers.onInterval(value);
@@ -126,7 +129,7 @@ function panelMarkup(): string {
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang, #pfc-copy { background: #31425c; }
+      #pfc-lang, #pfc-copy, #pfc-token { background: #31425c; }
       input {
         width: 64px;
         background: #182334;
@@ -158,6 +161,9 @@ function panelMarkup(): string {
         <button id="pfc-start" type="button"></button>
         <button id="pfc-stop" type="button"></button>
         <button id="pfc-copy" type="button"></button>
+      </div>
+      <div class="row">
+        <button id="pfc-token" type="button" class="grow"></button>
       </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>

@@ -901,6 +901,62 @@ async function copyLog(): Promise<void> {
   }
 }
 
+/** Reads the PSN login cookie pdccws_p. Only Tampermonkey's cookie grant can read it (httpOnly). */
+async function readPdccwsToken(): Promise<string | null> {
+  const g = globalThis as any;
+  const fromList = (cookies: any): string | null => {
+    if (!Array.isArray(cookies) || !cookies.length) return null;
+    const hit = cookies.find((c) => c && c.name === "pdccws_p") || cookies[0];
+    return hit && typeof hit.value === "string" && hit.value ? hit.value : null;
+  };
+  try {
+    if (g.GM && g.GM.cookie && typeof g.GM.cookie.list === "function") {
+      const cookies = await g.GM.cookie.list({ name: "pdccws_p" });
+      const v = fromList(cookies);
+      if (v) return v;
+    } else if (g.GM_cookie && typeof g.GM_cookie.list === "function") {
+      const v = await new Promise<string | null>((resolve) => {
+        try {
+          g.GM_cookie.list({ name: "pdccws_p" }, (cookies: any, err: any) =>
+            resolve(err ? null : fromList(cookies)),
+          );
+        } catch {
+          resolve(null);
+        }
+      });
+      if (v) return v;
+    }
+  } catch {
+    /* fall through to document.cookie */
+  }
+  const match = document.cookie.match(/(?:^|;\s*)pdccws_p=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+/** Copies pdccws_p to the clipboard. The value is never written to the log. */
+async function copyToken(): Promise<void> {
+  const lang = loadSettings().lang;
+  const token = await readPdccwsToken();
+  if (!token) {
+    debug(t(lang, "tokenMissing"));
+    return;
+  }
+  const g = globalThis as any;
+  try {
+    await navigator.clipboard.writeText(token);
+    debug(t(lang, "tokenCopied"));
+    return;
+  } catch {
+    /* try GM clipboard */
+  }
+  if (typeof g.GM_setClipboard === "function") {
+    g.GM_setClipboard(token, "text");
+    debug(t(lang, "tokenCopied"));
+  } else {
+    debug("token copy failed");
+  }
+}
+
 function startSharedWatch(onChange: () => void): void {
   if (sharedWatchStarted) return;
   sharedWatchStarted = true;
@@ -951,6 +1007,9 @@ export function boot(): void {
       },
       onCopyLog: () => {
         void copyLog();
+      },
+      onCopyToken: () => {
+        void copyToken();
       },
       onInterval: (value) => {
         settings = { ...loadSettings(), intervalSec: clampIntervalSec(value) };

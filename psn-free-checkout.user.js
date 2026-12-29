@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.2.0
+// @version      1.2.1
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -22,6 +22,347 @@
 // ==/UserScript==
 "use strict";
 (() => {
+  // src/core/cart-count.ts
+  function parseHeaderCartCount(ariaLabel, visibleText2) {
+    const text = visibleText2.replace(/\s+/g, " ").trim();
+    if (/^\d+$/.test(text)) return Number(text);
+    const label = ariaLabel.replace(/\s+/g, " ").trim();
+    const fromLabel = label.match(/(\d+)/);
+    if (fromLabel) return Number(fromLabel[1]);
+    return 0;
+  }
+  function isCartButtonLabel(ariaLabel) {
+    return /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|carrello|carrinho)/i.test(
+      ariaLabel
+    );
+  }
+
+  // src/selectors.ts
+  var SELECTORS = {
+    cartItemList: ['[data-testid="unified-cart-items-list"]'],
+    cartItem: ['[data-testid="unified-cart-item-tile"]'],
+    itemPrice: ['[data-testid="item-price"]', '[data-testid="item-tile-price__final"]'],
+    itemFinalPrice: ['[data-testid="item-tile-price__final"]'],
+    totalLine: ['[data-testid="payment-summary-total-line"]'],
+    totalValue: ['[data-testid="payment-summary-line-value"]'],
+    totalLabel: ['[data-testid="payment-summary-line-label"]'],
+    confirmWrap: ['[data-testid="confirm-purchase-button"]'],
+    consentCheckbox: [
+      "input#verification-oneCommerceSIEEWarnings",
+      "input.verification-oneCommerceSIEEWarnings__checkbox",
+      'input[id^="verification-"][type="checkbox"]',
+      'input[class*="verification-"][type="checkbox"]'
+    ],
+    passwordInput: ['input[type="password"]'],
+    passwordTestId: ['[data-testid*="password"]'],
+    paymentForm: [
+      'form[data-testid*="payment"]',
+      'form[data-testid*="card"]',
+      '[data-testid*="add-payment"]',
+      '[data-testid*="payment-form"]',
+      '[data-testid="password-form"]',
+      'input[autocomplete="cc-number"]',
+      'input[name*="cardNumber"]',
+      'input[id*="cardNumber"]'
+    ],
+    cartIframe: [
+      'iframe[src*="checkout.playstation.com"][src*="/cart"]',
+      'iframe[src*="checkout.playstation.com/unified/cart"]',
+      'iframe[src*="/unified/cart"]'
+    ],
+    confirmation: [
+      '[data-qa="order-confirmation-greeting"]',
+      '[data-testid="order-confirmation-screen"]',
+      '[data-testid="order-celebrate"]',
+      '[data-testid="post-purchase-work-stream"]'
+    ],
+    orderNumber: ['[data-testid="order-number-value"]']
+  };
+  var PURCHASE_ARIA = [
+    "bestellen und bezahlen",
+    "order & pay",
+    "order and pay",
+    "kauf best\xE4tigen",
+    "confirm purchase",
+    "place order",
+    "bestellung aufgeben"
+  ];
+  var DENY_CLICK_TEXT = [
+    "guthaben hinzuf\xFCgen",
+    "add funds",
+    "zahlungsmethode hinzuf\xFCgen",
+    "add payment method",
+    "add new payment method",
+    "abonnieren",
+    "subscribe",
+    "aktionscode",
+    "redeem",
+    "entfernen",
+    "remove",
+    "schlie\xDFen",
+    "close"
+  ];
+  var STORE_HOST = "store.playstation.com";
+  var CHECKOUT_HOST = "checkout.playstation.com";
+  var STORE_LATEST_PATH = "/pages/latest";
+
+  // src/dom.ts
+  function visibleText(el) {
+    if (!el) return "";
+    return (el.textContent || "").replace(/\s+/g, " ").trim();
+  }
+  function isVisible(el) {
+    if (!el || !(el instanceof HTMLElement)) return false;
+    if (el.hidden) return false;
+    const style = window.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
+      return false;
+    }
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+  function queryFirst(selectors, root = document) {
+    for (const selector of selectors) {
+      try {
+        const found = root.querySelector(selector);
+        if (found) return found;
+      } catch {
+      }
+    }
+    return null;
+  }
+  function queryAll(selectors, root = document) {
+    const out = [];
+    const seen = /* @__PURE__ */ new Set();
+    for (const selector of selectors) {
+      try {
+        root.querySelectorAll(selector).forEach((el) => {
+          if (!seen.has(el)) {
+            seen.add(el);
+            out.push(el);
+          }
+        });
+      } catch {
+      }
+    }
+    return out;
+  }
+  function normalizeLabel(text) {
+    return text.replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  function isDeniedClick(text) {
+    const hay = normalizeLabel(text);
+    return DENY_CLICK_TEXT.some((label) => hay.includes(label));
+  }
+  function findHeaderCartButton() {
+    const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
+    for (const node of nodes) {
+      if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
+      const label = node.getAttribute("aria-label") || "";
+      if (isCartButtonLabel(label)) return node;
+    }
+    return null;
+  }
+  function readHeaderCartCount() {
+    const button = findHeaderCartButton();
+    if (!button) return null;
+    return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
+  }
+  function findCartIframe() {
+    for (const el of queryAll(SELECTORS.cartIframe)) {
+      if (el instanceof HTMLIFrameElement && isVisible(el)) return el;
+    }
+    return null;
+  }
+  function cartTiles() {
+    return queryAll(SELECTORS.cartItem);
+  }
+  function collectItemPriceTexts() {
+    const prices = [];
+    for (const tile of cartTiles()) {
+      const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
+      const itemPrice = tile.querySelector('[data-testid="item-price"]');
+      const chosen = visibleText(finalPrice) || visibleText(itemPrice);
+      if (chosen) prices.push(chosen);
+      const other = visibleText(itemPrice);
+      if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
+    }
+    return prices;
+  }
+  function collectCartItemText() {
+    return cartTiles().map((tile) => visibleText(tile)).join(" ");
+  }
+  function collectTotalText() {
+    const lines = queryAll(SELECTORS.totalLine);
+    for (const line of lines) {
+      for (const value of queryAll(SELECTORS.totalValue, line)) {
+        const text = visibleText(value);
+        if (text) return text;
+      }
+    }
+    for (const line of lines) {
+      const label = visibleText(queryFirst(['[data-testid="payment-summary-line-label"]'], line));
+      let text = visibleText(line);
+      if (label && text.startsWith(label)) text = text.slice(label.length).trim();
+      const m = text.match(/(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[^\s\d]{0,4}\s?\d[\d.,\s]*\s?[^\s\d]{0,4})\s*$/i);
+      if (m && m[1].trim()) return m[1].trim();
+    }
+    for (const label of queryAll(['[data-testid="payment-summary-line-label"]'])) {
+      const l = visibleText(label).toLowerCase();
+      if (!/^(gesamt|total)/.test(l)) continue;
+      const parent = label.parentElement;
+      const value = parent ? queryFirst(SELECTORS.totalValue, parent) : null;
+      const text = visibleText(value);
+      if (text) return text;
+    }
+    return null;
+  }
+  function describeTotalArea() {
+    const lines = queryAll(SELECTORS.totalLine);
+    const labels = queryAll(['[data-testid="payment-summary-line-label"]']).map((e) => visibleText(e));
+    const values = queryAll(SELECTORS.totalValue).map((e) => visibleText(e));
+    const first = lines[0] ? lines[0].outerHTML.slice(0, 600) : "none";
+    return `totalLines=${lines.length} labels=${JSON.stringify(labels)} values=${JSON.stringify(values)} firstLineHtml=${first}`;
+  }
+  function cartReady() {
+    return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
+  }
+  function consentBoxes() {
+    const boxes = /* @__PURE__ */ new Set();
+    for (const el of queryAll(SELECTORS.consentCheckbox)) {
+      if (el instanceof HTMLInputElement) boxes.add(el);
+    }
+    document.querySelectorAll('label.verification-warning, label[for^="verification-"]').forEach((label) => {
+      const id = label.getAttribute("for");
+      const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
+      if (input instanceof HTMLInputElement) boxes.add(input);
+    });
+    return [...boxes].filter((box) => box.type === "checkbox");
+  }
+  function labelFor(box) {
+    if (box.id) {
+      const byFor = document.querySelector(`label[for="${CSS.escape(box.id)}"]`);
+      if (byFor instanceof HTMLElement) return byFor;
+    }
+    const closest = box.closest("label");
+    return closest instanceof HTMLElement ? closest : null;
+  }
+  function inspectConsentCheckboxes() {
+    const boxes = consentBoxes();
+    return {
+      found: boxes.length,
+      checked: boxes.filter((box) => box.checked).length,
+      ids: boxes.map((box) => box.id || box.className || "checkbox")
+    };
+  }
+  function tickConsentCheckboxes() {
+    const boxes = consentBoxes();
+    const result = {
+      found: boxes.length,
+      alreadyChecked: 0,
+      clicked: 0,
+      labelClicked: 0,
+      checkedAfter: 0
+    };
+    for (const box of boxes) {
+      if (box.disabled) continue;
+      if (!isVisible(box) && !isVisible(labelFor(box) || box.parentElement)) continue;
+      if (box.checked) {
+        result.alreadyChecked += 1;
+        continue;
+      }
+      box.click();
+      result.clicked += 1;
+      if (!box.checked) {
+        const label = labelFor(box);
+        if (label) {
+          label.click();
+          result.labelClicked += 1;
+        }
+      }
+    }
+    result.checkedAfter = consentBoxes().filter((box) => box.checked).length;
+    return result;
+  }
+  function inspectPurchaseButton() {
+    const wrap = queryFirst(SELECTORS.confirmWrap);
+    const inner = wrap?.querySelector('button[type="button"], button');
+    const candidates = [];
+    if (inner instanceof HTMLButtonElement) candidates.push(inner);
+    document.querySelectorAll("button[aria-label]").forEach((button) => {
+      if (!(button instanceof HTMLButtonElement)) return;
+      const aria = normalizeLabel(button.getAttribute("aria-label") || "");
+      if (PURCHASE_ARIA.some((label) => aria === label || aria.includes(label))) {
+        candidates.push(button);
+      }
+    });
+    for (const button of candidates) {
+      const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
+      if (isDeniedClick(label)) continue;
+      const disabled = button.disabled || button.getAttribute("aria-disabled") === "true";
+      return {
+        found: true,
+        disabled,
+        visible: isVisible(button),
+        label,
+        button
+      };
+    }
+    return { found: false, disabled: true, visible: false, label: "", button: null };
+  }
+  function findPurchaseButton() {
+    const state = inspectPurchaseButton();
+    if (!state.button || state.disabled || !state.visible) return null;
+    return state.button;
+  }
+  function detectVisibleBlocker() {
+    const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]'));
+    if (passwordInputs.some((el) => isVisible(el))) return "password";
+    const passwordNodes = Array.from(document.querySelectorAll('[data-testid*="password"]'));
+    if (passwordNodes.some((el) => isVisible(el))) return "password";
+    for (const selector of SELECTORS.paymentForm) {
+      try {
+        const nodes = Array.from(document.querySelectorAll(selector));
+        if (nodes.some((el) => isVisible(el))) return "payment";
+      } catch {
+      }
+    }
+    const captcha = document.querySelector(
+      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha'
+    );
+    if (captcha && isVisible(captcha)) return "captcha";
+    return null;
+  }
+  function isOrderConfirmationPage() {
+    if (/\/post-purchase\/order-confirmation\//i.test(location.pathname)) return true;
+    return queryAll(SELECTORS.confirmation).some((el) => isVisible(el) || visibleText(el));
+  }
+  function readOrderNumber() {
+    const el = queryFirst(SELECTORS.orderNumber);
+    const text = visibleText(el);
+    return text || null;
+  }
+  function readRedirectUrl() {
+    try {
+      const url = new URL(location.href);
+      const redirect = url.searchParams.get("redirectUrl");
+      if (redirect && /^https:\/\/store\.playstation\.com\//i.test(redirect)) return redirect;
+    } catch {
+    }
+    return null;
+  }
+  function storeLocalePath() {
+    const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
+    return match ? match[1].toLowerCase() : "de-de";
+  }
+  function safeClick(el) {
+    if (!el) return false;
+    const label = `${visibleText(el)} ${el.getAttribute("aria-label") || ""}`;
+    if (isDeniedClick(label)) return false;
+    el.click();
+    return true;
+  }
+
   // src/core/price.ts
   var FREE_LABELS = /* @__PURE__ */ new Set([
     "free",
@@ -334,322 +675,6 @@
     const jittered = jitteredDelayMs(intervalSec, rng);
     if (consecutiveErrors <= 0) return jittered;
     return backoffDelayMs(jittered, consecutiveErrors);
-  }
-
-  // src/core/cart-count.ts
-  function parseHeaderCartCount(ariaLabel, visibleText2) {
-    const text = visibleText2.replace(/\s+/g, " ").trim();
-    if (/^\d+$/.test(text)) return Number(text);
-    const label = ariaLabel.replace(/\s+/g, " ").trim();
-    const fromLabel = label.match(/(\d+)/);
-    if (fromLabel) return Number(fromLabel[1]);
-    return 0;
-  }
-  function isCartButtonLabel(ariaLabel) {
-    return /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|carrello|carrinho)/i.test(
-      ariaLabel
-    );
-  }
-
-  // src/selectors.ts
-  var SELECTORS = {
-    cartItemList: ['[data-testid="unified-cart-items-list"]'],
-    cartItem: ['[data-testid="unified-cart-item-tile"]'],
-    itemPrice: ['[data-testid="item-price"]', '[data-testid="item-tile-price__final"]'],
-    itemFinalPrice: ['[data-testid="item-tile-price__final"]'],
-    totalLine: ['[data-testid="payment-summary-total-line"]'],
-    totalValue: ['[data-testid="payment-summary-line-value"]'],
-    totalLabel: ['[data-testid="payment-summary-line-label"]'],
-    confirmWrap: ['[data-testid="confirm-purchase-button"]'],
-    consentCheckbox: [
-      "input#verification-oneCommerceSIEEWarnings",
-      "input.verification-oneCommerceSIEEWarnings__checkbox",
-      'input[id^="verification-"][type="checkbox"]',
-      'input[class*="verification-"][type="checkbox"]'
-    ],
-    passwordInput: ['input[type="password"]'],
-    passwordTestId: ['[data-testid*="password"]'],
-    paymentForm: [
-      'form[data-testid*="payment"]',
-      'form[data-testid*="card"]',
-      '[data-testid*="add-payment"]',
-      '[data-testid*="payment-form"]',
-      '[data-testid="password-form"]',
-      'input[autocomplete="cc-number"]',
-      'input[name*="cardNumber"]',
-      'input[id*="cardNumber"]'
-    ],
-    cartIframe: [
-      'iframe[src*="checkout.playstation.com"][src*="/cart"]',
-      'iframe[src*="checkout.playstation.com/unified/cart"]',
-      'iframe[src*="/unified/cart"]'
-    ],
-    confirmation: [
-      '[data-qa="order-confirmation-greeting"]',
-      '[data-testid="order-confirmation-screen"]',
-      '[data-testid="order-celebrate"]',
-      '[data-testid="post-purchase-work-stream"]'
-    ],
-    orderNumber: ['[data-testid="order-number-value"]']
-  };
-  var PURCHASE_ARIA = [
-    "bestellen und bezahlen",
-    "order & pay",
-    "order and pay",
-    "kauf best\xE4tigen",
-    "confirm purchase",
-    "place order",
-    "bestellung aufgeben"
-  ];
-  var DENY_CLICK_TEXT = [
-    "guthaben hinzuf\xFCgen",
-    "add funds",
-    "zahlungsmethode hinzuf\xFCgen",
-    "add payment method",
-    "add new payment method",
-    "abonnieren",
-    "subscribe",
-    "aktionscode",
-    "redeem",
-    "entfernen",
-    "remove",
-    "schlie\xDFen",
-    "close"
-  ];
-  var STORE_HOST = "store.playstation.com";
-  var CHECKOUT_HOST = "checkout.playstation.com";
-  var STORE_LATEST_PATH = "/pages/latest";
-
-  // src/dom.ts
-  function visibleText(el) {
-    if (!el) return "";
-    return (el.textContent || "").replace(/\s+/g, " ").trim();
-  }
-  function isVisible(el) {
-    if (!el || !(el instanceof HTMLElement)) return false;
-    if (el.hidden) return false;
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
-      return false;
-    }
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  }
-  function queryFirst(selectors, root = document) {
-    for (const selector of selectors) {
-      try {
-        const found = root.querySelector(selector);
-        if (found) return found;
-      } catch {
-      }
-    }
-    return null;
-  }
-  function queryAll(selectors, root = document) {
-    const out = [];
-    const seen = /* @__PURE__ */ new Set();
-    for (const selector of selectors) {
-      try {
-        root.querySelectorAll(selector).forEach((el) => {
-          if (!seen.has(el)) {
-            seen.add(el);
-            out.push(el);
-          }
-        });
-      } catch {
-      }
-    }
-    return out;
-  }
-  function normalizeLabel(text) {
-    return text.replace(/\s+/g, " ").trim().toLowerCase();
-  }
-  function isDeniedClick(text) {
-    const hay = normalizeLabel(text);
-    return DENY_CLICK_TEXT.some((label) => hay.includes(label));
-  }
-  function findHeaderCartButton() {
-    const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
-    for (const node of nodes) {
-      if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
-      const label = node.getAttribute("aria-label") || "";
-      if (isCartButtonLabel(label)) return node;
-    }
-    return null;
-  }
-  function readHeaderCartCount() {
-    const button = findHeaderCartButton();
-    if (!button) return null;
-    return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
-  }
-  function findCartIframe() {
-    for (const el of queryAll(SELECTORS.cartIframe)) {
-      if (el instanceof HTMLIFrameElement && isVisible(el)) return el;
-    }
-    return null;
-  }
-  function cartTiles() {
-    return queryAll(SELECTORS.cartItem);
-  }
-  function collectItemPriceTexts() {
-    const prices = [];
-    for (const tile of cartTiles()) {
-      const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
-      const itemPrice = tile.querySelector('[data-testid="item-price"]');
-      const chosen = visibleText(finalPrice) || visibleText(itemPrice);
-      if (chosen) prices.push(chosen);
-      const other = visibleText(itemPrice);
-      if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
-    }
-    return prices;
-  }
-  function collectCartItemText() {
-    return cartTiles().map((tile) => visibleText(tile)).join(" ");
-  }
-  function collectTotalText() {
-    const line = queryFirst(SELECTORS.totalLine);
-    if (!line) return null;
-    const value = queryFirst(SELECTORS.totalValue, line);
-    const text = visibleText(value);
-    return text || null;
-  }
-  function cartReady() {
-    return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
-  }
-  function consentBoxes() {
-    const boxes = /* @__PURE__ */ new Set();
-    for (const el of queryAll(SELECTORS.consentCheckbox)) {
-      if (el instanceof HTMLInputElement) boxes.add(el);
-    }
-    document.querySelectorAll('label.verification-warning, label[for^="verification-"]').forEach((label) => {
-      const id = label.getAttribute("for");
-      const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
-      if (input instanceof HTMLInputElement) boxes.add(input);
-    });
-    return [...boxes].filter((box) => box.type === "checkbox");
-  }
-  function labelFor(box) {
-    if (box.id) {
-      const byFor = document.querySelector(`label[for="${CSS.escape(box.id)}"]`);
-      if (byFor instanceof HTMLElement) return byFor;
-    }
-    const closest = box.closest("label");
-    return closest instanceof HTMLElement ? closest : null;
-  }
-  function inspectConsentCheckboxes() {
-    const boxes = consentBoxes();
-    return {
-      found: boxes.length,
-      checked: boxes.filter((box) => box.checked).length,
-      ids: boxes.map((box) => box.id || box.className || "checkbox")
-    };
-  }
-  function tickConsentCheckboxes() {
-    const boxes = consentBoxes();
-    const result = {
-      found: boxes.length,
-      alreadyChecked: 0,
-      clicked: 0,
-      labelClicked: 0,
-      checkedAfter: 0
-    };
-    for (const box of boxes) {
-      if (box.disabled) continue;
-      if (!isVisible(box) && !isVisible(labelFor(box) || box.parentElement)) continue;
-      if (box.checked) {
-        result.alreadyChecked += 1;
-        continue;
-      }
-      box.click();
-      result.clicked += 1;
-      if (!box.checked) {
-        const label = labelFor(box);
-        if (label) {
-          label.click();
-          result.labelClicked += 1;
-        }
-      }
-    }
-    result.checkedAfter = consentBoxes().filter((box) => box.checked).length;
-    return result;
-  }
-  function inspectPurchaseButton() {
-    const wrap = queryFirst(SELECTORS.confirmWrap);
-    const inner = wrap?.querySelector('button[type="button"], button');
-    const candidates = [];
-    if (inner instanceof HTMLButtonElement) candidates.push(inner);
-    document.querySelectorAll("button[aria-label]").forEach((button) => {
-      if (!(button instanceof HTMLButtonElement)) return;
-      const aria = normalizeLabel(button.getAttribute("aria-label") || "");
-      if (PURCHASE_ARIA.some((label) => aria === label || aria.includes(label))) {
-        candidates.push(button);
-      }
-    });
-    for (const button of candidates) {
-      const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`.trim();
-      if (isDeniedClick(label)) continue;
-      const disabled = button.disabled || button.getAttribute("aria-disabled") === "true";
-      return {
-        found: true,
-        disabled,
-        visible: isVisible(button),
-        label,
-        button
-      };
-    }
-    return { found: false, disabled: true, visible: false, label: "", button: null };
-  }
-  function findPurchaseButton() {
-    const state = inspectPurchaseButton();
-    if (!state.button || state.disabled || !state.visible) return null;
-    return state.button;
-  }
-  function detectVisibleBlocker() {
-    const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]'));
-    if (passwordInputs.some((el) => isVisible(el))) return "password";
-    const passwordNodes = Array.from(document.querySelectorAll('[data-testid*="password"]'));
-    if (passwordNodes.some((el) => isVisible(el))) return "password";
-    for (const selector of SELECTORS.paymentForm) {
-      try {
-        const nodes = Array.from(document.querySelectorAll(selector));
-        if (nodes.some((el) => isVisible(el))) return "payment";
-      } catch {
-      }
-    }
-    const captcha = document.querySelector(
-      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha'
-    );
-    if (captcha && isVisible(captcha)) return "captcha";
-    return null;
-  }
-  function isOrderConfirmationPage() {
-    if (/\/post-purchase\/order-confirmation\//i.test(location.pathname)) return true;
-    return queryAll(SELECTORS.confirmation).some((el) => isVisible(el) || visibleText(el));
-  }
-  function readOrderNumber() {
-    const el = queryFirst(SELECTORS.orderNumber);
-    const text = visibleText(el);
-    return text || null;
-  }
-  function readRedirectUrl() {
-    try {
-      const url = new URL(location.href);
-      const redirect = url.searchParams.get("redirectUrl");
-      if (redirect && /^https:\/\/store\.playstation\.com\//i.test(redirect)) return redirect;
-    } catch {
-    }
-    return null;
-  }
-  function storeLocalePath() {
-    const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
-    return match ? match[1].toLowerCase() : "de-de";
-  }
-  function safeClick(el) {
-    if (!el) return false;
-    const label = `${visibleText(el)} ${el.getAttribute("aria-label") || ""}`;
-    if (isDeniedClick(label)) return false;
-    el.click();
-    return true;
   }
 
   // src/i18n.ts
@@ -1291,6 +1316,7 @@
       debug(
         `cart not ready: tiles=${cartTiles().length} prices=${collectItemPriceTexts().length} total=${collectTotalText() ?? "null"}`
       );
+      debug(describeTotalArea());
       session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
       saveSession(session);
       return;

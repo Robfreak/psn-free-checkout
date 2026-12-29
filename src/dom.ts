@@ -106,11 +106,41 @@ export function collectCartItemText(): string {
 
 /** Total comes only from payment-summary-total-line, never from the wallet line. */
 export function collectTotalText(): string | null {
-  const line = queryFirst(SELECTORS.totalLine);
-  if (!line) return null;
-  const value = queryFirst(SELECTORS.totalValue, line);
-  const text = visibleText(value);
-  return text || null;
+  const lines = queryAll(SELECTORS.totalLine);
+  // 1) Any total line whose value node has text (there can be several, some empty/hidden).
+  for (const line of lines) {
+    for (const value of queryAll(SELECTORS.totalValue, line)) {
+      const text = visibleText(value);
+      if (text) return text;
+    }
+  }
+  // 2) Line text minus its label, e.g. "Gesamt (10 Artikel)€0.00" -> "€0.00".
+  for (const line of lines) {
+    const label = visibleText(queryFirst(['[data-testid="payment-summary-line-label"]'], line));
+    let text = visibleText(line);
+    if (label && text.startsWith(label)) text = text.slice(label.length).trim();
+    const m = text.match(/(kostenlos|gratis|free|inbegriffen|enthalten|included|-?[^\s\d]{0,4}\s?\d[\d.,\s]*\s?[^\s\d]{0,4})\s*$/i);
+    if (m && m[1].trim()) return m[1].trim();
+  }
+  // 3) Any summary line labelled "Gesamt"/"Total" (not "Zwischensumme"/"Subtotal"/"Guthaben"/"Wallet").
+  for (const label of queryAll(['[data-testid="payment-summary-line-label"]'])) {
+    const l = visibleText(label).toLowerCase();
+    if (!/^(gesamt|total)/.test(l)) continue;
+    const parent = label.parentElement;
+    const value = parent ? queryFirst(SELECTORS.totalValue, parent) : null;
+    const text = visibleText(value);
+    if (text) return text;
+  }
+  return null;
+}
+
+/** Debug helper: describe what the total area looks like. */
+export function describeTotalArea(): string {
+  const lines = queryAll(SELECTORS.totalLine);
+  const labels = queryAll(['[data-testid="payment-summary-line-label"]']).map((e) => visibleText(e));
+  const values = queryAll(SELECTORS.totalValue).map((e) => visibleText(e));
+  const first = lines[0] ? (lines[0] as HTMLElement).outerHTML.slice(0, 600) : "none";
+  return `totalLines=${lines.length} labels=${JSON.stringify(labels)} values=${JSON.stringify(values)} firstLineHtml=${first}`;
 }
 
 export function cartReady(): boolean {

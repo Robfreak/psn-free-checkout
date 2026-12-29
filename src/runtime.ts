@@ -1,3 +1,4 @@
+import { describeTotalArea } from "./dom";
 import { decideFreeCart } from "./core/decision";
 import { iframeReportState, IFRAME_HEARTBEAT_TIMEOUT_MS } from "./core/heartbeat";
 import { parsePrice } from "./core/price";
@@ -337,6 +338,7 @@ async function handleCartFrame(): Promise<void> {
     debug(
       `cart not ready: tiles=${cartTiles().length} prices=${collectItemPriceTexts().length} total=${collectTotalText() ?? "null"}`,
     );
+    debug(describeTotalArea());
     session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
     saveSession(session);
     return;

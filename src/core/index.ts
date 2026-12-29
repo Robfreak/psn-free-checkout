@@ -16,3 +16,4 @@ export {
   DEFAULT_INTERVAL_SEC,
   DEFAULT_MAX_PURCHASES,
 } from "./timing";
+export { parseHeaderCartCount, isCartButtonLabel } from "./cart-count";

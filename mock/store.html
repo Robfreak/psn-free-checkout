@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Mock Store</title>
+  <link rel="stylesheet" href="/mock/cart.css">
+</head>
+<body>
+  <header>
+    <h1>PlayStation Store Mock</h1>
+    <button id="cart-button" type="button" aria-label="Du hast 2 Artikel in deinem Einkaufswagen.">2</button>
+  </header>
+  <main>
+    <p>Der Warenkorb öffnet sich nur über die Kopfzeilen-Schaltfläche.</p>
+    <iframe id="cart-frame" title="cart" hidden></iframe>
+    <div class="hidden-template" data-testid="password-form">
+      <input type="password" tabindex="-1">
+      <span>Passwort an Kasse benötigt</span>
+    </div>
+  </main>
+  <script>
+    const params = new URLSearchParams(location.search);
+    const paid = params.get("paid") === "1";
+    const button = document.getElementById("cart-button");
+    const frame = document.getElementById("cart-frame");
+    button.addEventListener("click", () => {
+      history.replaceState({}, "", "/de-de/pages/cart/");
+      frame.hidden = false;
+      frame.src = "/unified/cart?paid=" + (paid ? "1" : "0");
+    });
+  </script>
+</body>
+</html>

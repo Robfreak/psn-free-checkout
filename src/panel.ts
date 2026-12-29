@@ -21,7 +21,7 @@ export function ensurePanel(handlers: PanelHandlers): ShadowRoot {
     host.style.zIndex = "2147483646";
     host.style.right = "12px";
     host.style.bottom = "12px";
-    document.documentElement.appendChild(host);
+    (document.documentElement || document.body).appendChild(host);
   }
   const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
   if (!shadow.getElementById("pfc-panel")) {
@@ -46,10 +46,12 @@ export function renderPanel(
   setText(shadow, "pfc-interval-label", t(lang, "interval"));
   setText(shadow, "pfc-max-label", t(lang, "maxPurchases"));
   setText(shadow, "pfc-count-label", t(lang, "completed"));
+  setText(shadow, "pfc-order-label", t(lang, "lastOrder"));
   setText(shadow, "pfc-total-label", t(lang, "lastTotal"));
   setText(shadow, "pfc-log-label", t(lang, "log"));
   setText(shadow, "pfc-status", status);
   setText(shadow, "pfc-count", String(session.purchases));
+  setText(shadow, "pfc-order", session.lastOrderNumber || t(lang, "none"));
   setText(shadow, "pfc-total", session.lastTotal || t(lang, "none"));
 
   const interval = shadow.getElementById("pfc-interval") as HTMLInputElement | null;
@@ -149,6 +151,7 @@ function panelMarkup(): string {
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
       <div class="row"><label class="muted grow" id="pfc-max-label"></label><input id="pfc-max" type="number" min="1" step="1"></div>
       <div class="row"><span class="muted" id="pfc-count-label"></span><span id="pfc-count"></span></div>
+      <div class="row"><span class="muted" id="pfc-order-label"></span><span id="pfc-order"></span></div>
       <div class="row"><span class="muted" id="pfc-total-label"></span><span id="pfc-total"></span></div>
       <div class="muted" id="pfc-log-label"></div>
       <pre id="pfc-log"></pre>

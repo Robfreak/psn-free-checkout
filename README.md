@@ -6,6 +6,8 @@ Die Installation erfolgt aus der Rohdatei:
 
 `https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js`
 
+Aktuelle Version: **1.1.0**
+
 ## Warnung
 
 Automatisierte Käufe können gegen die Nutzungsbedingungen von Sony Interactive Entertainment / PlayStation Network verstoßen und das Konto gefährden. Dieses Skript ist nur für den eigenen Account gedacht. Die Nutzung erfolgt auf eigenes Risiko.
@@ -16,41 +18,47 @@ Das Skript kauft nichts, solange der Auto-Modus aus ist. Nach der Installation b
 
 1. Tampermonkey oder Violentmonkey im Browser installieren.
 2. Die Datei `psn-free-checkout.user.js` über die Roh-URL öffnen und die Installation bestätigen.
-3. `https://store.playstation.com` öffnen und mit dem eigenen PlayStation-Konto anmelden.
-4. Kostenlose Artikel mit den gewohnten Store-Funktionen in den Warenkorb legen.
-5. Im schwebenden Panel **Start** drücken.
+3. Unter Tampermonkey prüfen, dass das Skript auch in iframes laufen darf. Die Kasse liegt in einem iframe von `checkout.playstation.com`. Das Skript setzt deshalb kein `@noframes`.
+4. `https://store.playstation.com` öffnen und mit dem eigenen PlayStation-Konto anmelden.
+5. Kostenlose Artikel mit den gewohnten Store-Funktionen in den Warenkorb legen.
+6. Im schwebenden Panel **Start** drücken.
 
 Aktualisierungen kommen über `@downloadURL` / `@updateURL` von derselben Roh-URL.
 
 ## Bedienung
 
-Das Panel ist standardmäßig auf Deutsch. **EN** schaltet die Oberfläche um.
+Das Panel erscheint nur im obersten Fenster, auf `store.playstation.com` und auf der Bestellbestätigung von `checkout.playstation.com`. Standard ist Deutsch. **EN** schaltet die Oberfläche um.
 
 - **Start / Stopp** — Auto-Modus ein oder aus
 - **Status** — aus, laufend oder pausiert mit Grund
 - **Intervall** — Standard 20 Sekunden, mindestens 15 Sekunden. Der tatsächliche Abstand schwankt etwas (bei 20 s etwa 17–25 s).
 - **Max. Käufe** — Standard 50 abgeschlossene Gratis-Checkouts pro Browser-Sitzung
-- **Gratis-Checkouts** — Zähler der Sitzung
-- **Letzte Summe** — zuletzt gelesener Warenkorb- oder Bestellbetrag
+- **Bestellungen** — Zähler der Sitzung
+- **Letzte Bestellung** — zuletzt gezählte Auftragsnummer
+- **Letzte Summe** — zuletzt gelesene Warenkorbsumme
 - **Protokoll** — die letzten etwa 20 Einträge
 
-Einstellungen liegen in `GM_setValue` und zusätzlich unter dem localStorage-Schlüssel `psn-free-checkout-v1`.
+Einstellungen und der gemeinsame Zustand von Store-Seite und Kassen-iframe liegen in `GM_setValue` / `GM_getValue`. Ohne diese APIs nutzt das Skript `localStorage` unter `psn-free-checkout-v1`.
 
-Ablauf, grob alle 20 Sekunden:
+## Ablauf
 
-1. Leerer Warenkorb: überspringen, Auto-Modus bleibt an.
-2. Warenkorb und Summe im Seiten-DOM lesen.
-3. Nur wenn die Summe genau 0 ist **und** jeder Artikel 0 bzw. kostenlos ist, die vorhandene Store-Schaltfläche klicken.
-4. Danke-Seite erkennen, Zähler erhöhen, zurück zum Warenkorb.
+Der Pfad `https://store.playstation.com/de-de/cart` ist nicht der Warenkorb. Er leitet auf `/de-de/pages/cart/` weiter, und diese Seite allein zeigt „nicht gefunden“. Der Warenkorb öffnet sich über die Schaltfläche in der Kopfzeile.
 
-Der Warenkorb der Web-Kasse liegt auf `https://checkout.playstation.com/cart` (ältere und vereinheitlichte Pfade wie `/unified/cart` sind über denselben Host abgedeckt). Das Skript navigiert dorthin oder klickt die sichtbare Warenkorb-Schaltfläche. Es arbeitet nur mit dem DOM der eigenen Sitzung.
+1. Im obersten Store-Fenster liest das Skript die Warenkorb-Schaltfläche. Bei gefülltem Warenkorb lautet die deutsche Beschriftung zum Beispiel `Du hast 10 Artikel in deinem Einkaufswagen.` Bei leerem Warenkorb steht dort nur `Einkaufswagen`.
+2. Ist die Anzahl größer als 0 und noch kein Kassen-iframe offen, klickt das Skript diese Schaltfläche.
+3. Der Klick öffnet das iframe `https://checkout.playstation.com/unified/cart?...`. Die Adresse des oberen Fensters wird dabei `/de-de/pages/cart/`. Die gesamte Kassenlogik läuft in diesem iframe.
+4. Das iframe wartet auf die Artikelkacheln und die Summenzeile, prüft jeden Artikelpreis und nur die Summe in `payment-summary-total-line`. Die Zeile `Dein Guthaben` ist nicht die Bestellsumme.
+5. Nur wenn Summe und jeder Artikel kostenlos sind, setzt das Skript das Pflichtkästchen `verification-oneCommerceSIEEWarnings` per Klick und klickt danach die innere Schaltfläche in `confirm-purchase-button`, sofern sie nicht deaktiviert ist.
+6. Die Bestätigung erscheint im oberen Fenster unter `/post-purchase/order-confirmation/<Nummer>`. Das Skript zählt jede Auftragsnummer einmal, schreibt sie ins Panel und geht nach kurzer Pause zurück in den Store.
+
+Leerer Warenkorb: überspringen, Auto-Modus bleibt an.
 
 ## Die 0-€-Sperre
 
 Ein Kauf wird nur bestätigt, wenn beides gilt:
 
-- die gelesene Summe ist genau 0
-- jeder einzelne Artikel ist genau 0 oder eine erkannte Gratis-Bezeichnung
+- die gelesene Summe in `payment-summary-total-line` ist genau 0
+- jeder einzelne Artikelpreis in `item-price` bzw. `item-tile-price__final` ist genau 0 oder eine erkannte Gratis-Bezeichnung
 
 Als kostenlos gelten unter anderem `0,00 €`, `€0.00`, `Free`, `Kostenlos`, `Gratis`, `Inbegriffen`, `Enthalten` und `Included`.
 
@@ -59,10 +67,21 @@ Sofortiger Abbruch und Pause des Auto-Modus, wenn:
 - die Summe oder ein Artikelpreis nicht sicher gelesen werden kann
 - die Summe oder ein Artikel größer als 0 ist, zum Beispiel `0,01 €`
 - ein Betrag negativ ist
-- der Warenkorb ein Abonnement erwähnt
+- ein Artikel ein Abonnement ist
 - keine Artikelpreise gefunden werden
 
-Vor dem Klick auf die Bestätigung wird der Warenkorb ein zweites Mal gelesen.
+Vor dem Klick auf die Bestätigung wird der Warenkorb erneut gelesen.
+
+## Passwort, Zahlung, CAPTCHA
+
+Version 1.0.0 hat fälschlich „Passwort benötigt“ gemeldet, weil sie allgemeinen Seitentext und versteckte Vorlagen gelesen hat. Seit 1.1.0 gilt ein Passwort-, Zahlungs- oder CAPTCHA-Stopp nur, wenn **nach** dem Kaufklick ein sichtbares Feld erscheint:
+
+- ein sichtbares `input[type=password]`
+- ein sichtbares Element, dessen `data-testid` `password` enthält
+- ein sichtbares Formular zur Zahlungs- oder Karteneingabe
+- ein sichtbares CAPTCHA
+
+Allgemeiner Text wie „Passwort an Kasse“ und ausgeblendete Vorlagen lösen keinen Stopp aus. Das Skript füllt kein Passwort, keine Zahlungsdaten und keine 2FA aus.
 
 ## Was das Skript nie tut
 
@@ -71,13 +90,11 @@ Vor dem Klick auf die Bestätigung wird der Warenkorb ein zweites Mal gelesen.
 - keine Aufrufe undokumentierter APIs
 - keine eigenen Netzwerkanfragen und kein Versand von Daten
 - kein Ausfüllen von Zahlungsdaten, Passwörtern oder 2FA
-- kein Klick auf Guthaben aufladen, Zahlungsmethode hinzufügen oder Abonnements
-
-Verlangt die Seite ein Passwort, eine Zahlungsmethode, eine Guthaben-Aufladung oder ein CAPTCHA, stoppt das Skript, schreibt den Grund ins Panel und kann `GM_notification` zeigen.
+- kein Klick auf Guthaben aufladen, Zahlungsmethode hinzufügen, Aktionscode oder Abonnements
 
 ## Selektoren anpassen
 
-Sony ändert Warenkorb und Kasse ohne Vorankündigung. Die Selektoren und Button-Texte stehen gesammelt in `src/selectors.ts`. Nach einer Änderung:
+Die Selektoren stehen gesammelt in `src/selectors.ts`. Nach einer Änderung:
 
 ```bash
 npm install
@@ -87,18 +104,18 @@ npm run build
 
 Die gebaute Datei ist `psn-free-checkout.user.js` im Repo-Wurzelverzeichnis.
 
-### Herkunft und Grenzen der Selektoren
+### Am 2026-12-29 in einer angemeldeten de-DE-Sitzung geprüft
 
-Öffentlich geprüft (Dezember 2026), **nicht** an einer angemeldeten Kasse:
+- Kopfzeilen-Schaltfläche mit `aria-label` für den Warenkorb
+- iframe `checkout.playstation.com/unified/cart`
+- `data-testid="unified-cart-items-list"` und `unified-cart-item-tile`
+- `item-price` und `item-tile-price__final`
+- `payment-summary-total-line`, `payment-summary-line-label`, `payment-summary-line-value`
+- Checkbox `input#verification-oneCommerceSIEEWarnings`
+- Hülle `data-testid="confirm-purchase-button"` mit innerem `button[aria-label="Bestellen und bezahlen"]`
+- Bestätigung: `data-qa="order-confirmation-greeting"`, `order-number-value`, `order-confirmation-screen`
 
-- Hosts: `store.playstation.com`, `checkout.playstation.com` mit Weiterleitung auf `/cart`
-- Checkout-JavaScript: Klasse `confirm-purchase__button`, `data-testid` unter anderem `unified-cart-item-tile`, `unified-cart-items-list`, `item-price`, `item-tile-price__final`, `password-form`, `password-form__input`
-- Sichtbare Texte aus dem öffentlichen Übersetzungskatalog der Kasse, Deutsch und Englisch: `Kauf bestätigen`, `Bestellen und bezahlen`, `Weiter zur Kasse`, `Confirm Purchase`, `Order & Pay`, `Continue to Checkout`, `Kostenlos`, `Free`
-- Zusätzliche Fallback-Texte: `Bestellung aufgeben`, `Kaufen bestätigen`, `Place order`, `Zur Kasse`, `Checkout`
-
-**Best-effort, nicht an einer angemeldeten Sitzung verifiziert:** die genaue Kombination aus Summe-Element, Warenkorb-Symbol im Store-Header und einem möglichen eingebetteten Kassen-iframe. Wenn die Summe nicht gelesen werden kann, bricht das Skript ab und pausiert.
-
-Zum Nachziehen im Browser: Warenkorb öffnen, Element untersuchen, Selektor in `src/selectors.ts` ergänzen, neu bauen.
+Andere Sprachen und Store-Pfade `/xx-yy/` nutzen dieselben `data-testid`-Werte. Englische Beschriftungen der Kaufschaltfläche sind als Fallback hinterlegt. Wenn Sony die Kasse ändert und die Summe nicht mehr gelesen werden kann, bricht das Skript ab und pausiert.
 
 ## Entwicklung
 
@@ -109,7 +126,7 @@ npm run build
 npm run test:e2e
 ```
 
-`npm run test:e2e` öffnet lokale HTML-Attrappen (`mock/free-cart.html`, `mock/paid-cart.html`). Ein kostenloser Warenkorb muss die Bestätigung auslösen, ein Warenkorb mit `0,01 €` muss abbrechen.
+Die Testhilfe lädt lokale Attrappen mit derselben iframe-Struktur. Das ausgelieferte Skript enthält keine `@match`-Zeilen für localhost. Die Attrappe eines kostenlosen Warenkorbs muss die Bestätigung auslösen, ein Warenkorb mit `0,01 €` muss abbrechen. Versteckte Passwortfelder auf der Attrappe dürfen keinen Passwort-Stopp auslösen.
 
 ## Lizenz und Haftung
 

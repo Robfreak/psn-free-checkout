@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Einkaufswagen | Kasse</title>
+  <link rel="stylesheet" href="/mock/cart.css">
+</head>
+<body>
+  <main>
+    <h1 id="heading">Einkaufswagen (2 Artikel)</h1>
+    <div data-testid="unified-cart-items-list" id="list"></div>
+
+    <div class="line">
+      <span>Zwischensumme</span>
+      <span>€0.00</span>
+    </div>
+    <div data-testid="payment-summary-total-line">
+      <span data-testid="payment-summary-line-label" id="total-label">Gesamt (2 Artikel)</span>
+      <span data-testid="payment-summary-line-value" id="total-value">€0.00</span>
+    </div>
+    <div class="line" data-testid="wallet-line">
+      <span>Dein Guthaben</span>
+      <span data-testid="wallet-balance">€0.00</span>
+    </div>
+
+    <label class="verification-warning" for="verification-oneCommerceSIEEWarnings">
+      Durch Aktivieren dieses Kästchens beantragst du sofortigen Zugriff auf deinen Kauf.
+      <input id="verification-oneCommerceSIEEWarnings" class="verification-oneCommerceSIEEWarnings__checkbox" type="checkbox">
+    </label>
+
+    <div data-testid="confirm-purchase-button">
+      <button type="button" id="purchase" aria-label="Bestellen und bezahlen" disabled>Bestellen und bezahlen</button>
+    </div>
+    <button type="button">Aktionscode einlösen</button>
+    <button type="button" aria-label="Schließen">Schließen</button>
+    <p id="result" data-clicked="0">Noch nicht bestätigt</p>
+
+    <div class="hidden-template" data-testid="password-form">
+      <input type="password" data-testid="password-form__input" tabindex="-1">
+      <span>Passwort an Kasse benötigt</span>
+    </div>
+  </main>
+  <script>
+    const paid = new URLSearchParams(location.search).get("paid") === "1";
+    const items = paid
+      ? [
+          { name: "Kostenloser Avatar", price: "Kostenlos" },
+          { name: "Kostenpflichtiges Spiel", price: "0,01 €" },
+        ]
+      : [
+          { name: "Beispiel-Avatar", price: "Kostenlos" },
+          { name: "Beispielspiel", price: "Kostenlos" },
+        ];
+    const total = paid ? "€0.01" : "€0.00";
+    document.getElementById("total-value").textContent = total;
+    const list = document.getElementById("list");
+    for (const item of items) {
+      const tile = document.createElement("article");
+      tile.className = "tile";
+      tile.dataset.testid = "unified-cart-item-tile";
+      tile.innerHTML = `
+        <div data-testid="item-tile-name-text">${item.name}</div>
+        <div>
+          <span data-testid="item-price">${item.price}</span>
+          <span data-testid="item-tile-price__final">${item.price}</span>
+        </div>
+        <button type="button" aria-label="${item.name} aus dem Einkaufswagen entfernen">Entfernen</button>
+      `;
+      list.appendChild(tile);
+    }
+
+    const box = document.getElementById("verification-oneCommerceSIEEWarnings");
+    const purchase = document.getElementById("purchase");
+    const result = document.getElementById("result");
+    box.addEventListener("click", () => {
+      purchase.disabled = !box.checked;
+    });
+    purchase.addEventListener("click", () => {
+      if (purchase.disabled || !box.checked) return;
+      result.dataset.clicked = "1";
+      result.textContent = "Bestellen und bezahlen geklickt";
+      purchase.textContent = "Verarbeitung läuft ...";
+      const order = paid ? "SHOULD-NOT-ORDER" : "MOCK-ORDER-1001";
+      window.top.location.href = "/post-purchase/order-confirmation/" + order + "?redirectUrl=" + encodeURIComponent(location.origin + "/de-de/pages/latest");
+    });
+  </script>
+</body>
+</html>

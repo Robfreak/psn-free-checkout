@@ -1,39 +1,44 @@
 import { decideFreeCart } from "./core/decision";
 import { clampIntervalSec, clampMaxPurchases, nextWaitMs } from "./core/timing";
 import {
+  cartReady,
+  collectCartItemText,
   collectItemPriceTexts,
   collectTotalText,
-  detectBlocker,
-  detectEmptyCart,
-  detectThankYou,
-  findCartOpener,
-  findConfirmButton,
-  findContinueCheckoutButton,
-  pageText,
+  detectVisibleBlocker,
+  findCartIframe,
+  findHeaderCartButton,
+  findPurchaseButton,
+  isOrderConfirmationPage,
+  readHeaderCartCount,
+  readOrderNumber,
+  readRedirectUrl,
   safeClick,
-  tickRequiredLegalCheckbox,
+  storeLocalePath,
+  tickConsentCheckboxes,
 } from "./dom";
 import { t, type Lang } from "./i18n";
 import { notifyUser } from "./notify";
 import { ensurePanel, renderPanel } from "./panel";
-import { CHECKOUT_CART_URL, CHECKOUT_HOST, STORE_HOST } from "./selectors";
+import { CHECKOUT_HOST, STORE_HOST, STORE_LATEST_PATH } from "./selectors";
 import {
   loadSession,
   loadSettings,
   pushLog,
+  resetSessionIfNewStoreVisit,
   saveSession,
   saveSettings,
+  watchSharedState,
   type SessionState,
   type Settings,
 } from "./storage";
-
-const PANEL_HOST = "psn-free-checkout-host";
 
 let settings: Settings = loadSettings();
 let session: SessionState = loadSession();
 let timer: number | null = null;
 let busy = false;
 let shadow: ShadowRoot | null = null;
+let iframeClicked = false;
 
 function isTopWindow(): boolean {
   try {
@@ -43,26 +48,38 @@ function isTopWindow(): boolean {
   }
 }
 
-function isLocalMock(): boolean {
-  return location.hostname === "localhost" || location.hostname === "127.0.0.1";
-}
-
-function isCheckoutHost(): boolean {
-  return location.hostname === CHECKOUT_HOST || isLocalMock();
+function isTestHarness(): boolean {
+  try {
+    return (window as unknown as { __PSN_FREE_CHECKOUT_TEST__?: boolean }).__PSN_FREE_CHECKOUT_TEST__ === true;
+  } catch {
+    return false;
+  }
 }
 
 function isStoreHost(): boolean {
-  return location.hostname === STORE_HOST || isLocalMock();
+  return location.hostname === STORE_HOST || isTestHarness();
+}
+
+function isCheckoutHost(): boolean {
+  return location.hostname === CHECKOUT_HOST || isTestHarness();
+}
+
+function isCartIframe(): boolean {
+  if (isTopWindow()) return false;
+  if (!isCheckoutHost()) return false;
+  return /\/cart\b/i.test(location.pathname) || /\/unified\/cart\b/i.test(location.pathname);
 }
 
 function log(message: string): void {
-  session = pushLog(session, message);
+  session = pushLog(loadSession(), message);
   saveSession(session);
   refreshPanel();
 }
 
 function refreshPanel(): void {
   if (!shadow) return;
+  settings = loadSettings();
+  session = loadSession();
   renderPanel(shadow, settings, session, currentStatus());
 }
 
@@ -78,8 +95,7 @@ function localizeReason(reason: string, lang: Lang): string {
     .replace(/^order total is not zero /, "Bestellsumme ist nicht null ")
     .replace(/^line item (\d+) price could not be parsed: /, "Artikel $1: Preis nicht lesbar: ")
     .replace(/^line item (\d+) is negative /, "Artikel $1 ist negativ ")
-    .replace(/^line item (\d+) is not free /, "Artikel $1 ist nicht kostenlos ")
-    .replace(/^total is zero and every line item is free$/, "Summe ist null und jeder Artikel ist kostenlos");
+    .replace(/^line item (\d+) is not free /, "Artikel $1 ist nicht kostenlos ");
 }
 
 function currentStatus(): string {
@@ -89,30 +105,29 @@ function currentStatus(): string {
   return t(lang, "running");
 }
 
-function pauseAuto(reason: string, notify = true): void {
-  settings = { ...settings, running: false };
-  session = { ...session, pausedReason: reason, consecutiveErrors: 0 };
+function pauseAuto(reason: string): void {
+  settings = { ...loadSettings(), running: false };
+  session = { ...loadSession(), pausedReason: reason, consecutiveErrors: 0, purchaseClickedAt: null };
   saveSettings(settings);
   saveSession(session);
   log(`${t(settings.lang, "blocked")}: ${localizeReason(reason, settings.lang)}`);
-  if (notify) notifyUser(t(settings.lang, "title"), reason, settings.notifications);
+  notifyUser(t(settings.lang, "title"), localizeReason(reason, settings.lang), settings.notifications);
   refreshPanel();
 }
 
 function schedule(delayMs?: number): void {
   if (timer != null) window.clearTimeout(timer);
+  settings = loadSettings();
   if (!settings.running) return;
-  const wait =
-    delayMs ??
-    (isLocalMock()
-      ? 400
-      : nextWaitMs(settings.intervalSec, session.consecutiveErrors));
+  const wait = delayMs ?? (isTestHarness() ? 350 : nextWaitMs(settings.intervalSec, loadSession().consecutiveErrors));
   timer = window.setTimeout(() => {
     void tick();
   }, wait);
 }
 
 async function tick(): Promise<void> {
+  settings = loadSettings();
+  session = loadSession();
   if (!settings.running || busy) {
     schedule();
     return;
@@ -121,7 +136,7 @@ async function tick(): Promise<void> {
   try {
     await runCycle();
   } catch (error) {
-    session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
+    session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
     saveSession(session);
     log(`Fehler: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
@@ -140,154 +155,182 @@ async function runCycle(): Promise<void> {
     return;
   }
 
-  if (detectThankYou()) {
-    if (session.awaitingThankYou) {
-      session = {
-        ...session,
-        purchases: session.purchases + 1,
-        awaitingThankYou: false,
-        consecutiveErrors: 0,
-      };
-      saveSession(session);
-      log(`Gratis-Checkout abgeschlossen (${session.purchases})`);
-    }
-    if (isCheckoutHost() && !isLocalMock()) {
-      location.assign(CHECKOUT_CART_URL);
-    }
+  if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) {
+    handleConfirmation();
     return;
   }
 
-  const blocker = detectBlocker();
-  if (blocker === "password") {
-    pauseAuto(t(settings.lang, "password"));
-    return;
-  }
-  if (blocker === "captcha") {
-    pauseAuto(t(settings.lang, "captcha"));
-    return;
-  }
-  if (blocker === "payment") {
-    pauseAuto(t(settings.lang, "payment"));
+  if (isCartIframe()) {
+    await handleCartIframe();
     return;
   }
 
-  if (isStoreHost() && !isCheckoutCartPage()) {
-    if (detectEmptyCart()) {
-      log(t(settings.lang, "empty"));
+  if (isTopWindow() && isStoreHost()) {
+    handleStoreTop();
+  }
+}
+
+function handleStoreTop(): void {
+  if (loadSession().purchaseClickedAt) {
+    const blocker = detectVisibleBlocker();
+    if (blocker) {
+      pauseAuto(t(settings.lang, blocker));
       return;
     }
-    const opener = findCartOpener();
-    if (opener && safeClick(opener)) {
-      log("Warenkorb geöffnet");
-      return;
-    }
-    if (!isLocalMock()) {
-      log("Navigiere zum Warenkorb");
-      location.assign(CHECKOUT_CART_URL);
-    }
-    return;
   }
 
-  if (!isCheckoutCartPage() && !isLocalMock()) return;
+  if (findCartIframe()) return;
 
-  if (detectEmptyCart()) {
-    session = { ...session, consecutiveErrors: 0 };
+  const count = readHeaderCartCount();
+  if (count == null) {
+    session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
     saveSession(session);
+    log("Warenkorb-Schaltfläche nicht gefunden");
+    return;
+  }
+  if (count <= 0) {
     log(t(settings.lang, "empty"));
-    refreshPanel();
+    return;
+  }
+
+  const button = findHeaderCartButton();
+  if (button && safeClick(button)) {
+    log(`Warenkorb geöffnet (${count})`);
+    return;
+  }
+  session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
+  saveSession(session);
+  log("Warenkorb konnte nicht geöffnet werden");
+}
+
+async function handleCartIframe(): Promise<void> {
+  if (session.purchaseClickedAt && Date.now() - session.purchaseClickedAt < 20000) {
+    const blocker = detectVisibleBlocker();
+    if (blocker) {
+      pauseAuto(t(settings.lang, blocker));
+    }
+    return;
+  }
+
+  if (!cartReady()) {
+    log("Warenkorb im iframe noch nicht lesbar");
     return;
   }
 
   const itemPriceTexts = collectItemPriceTexts();
   const totalText = collectTotalText();
-  if (totalText) {
-    session = { ...session, lastTotal: totalText };
-    saveSession(session);
-  }
+  session = { ...loadSession(), lastTotal: totalText };
+  saveSession(session);
 
-  // Cart chrome may still be loading.
-  if (!itemPriceTexts.length && !totalText) {
-    session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
-    saveSession(session);
-    log("Warenkorb noch nicht lesbar");
-    return;
-  }
-
-  const decision = decideFreeCart({
+  const snapshot = {
     empty: false,
     totalText,
     itemPriceTexts,
-    cartText: pageText(),
-  });
-
-  if (decision.action === "skip") {
-    log(t(settings.lang, "empty"));
-    return;
-  }
-
+    cartText: collectCartItemText(),
+  };
+  const decision = decideFreeCart(snapshot);
   if (decision.action !== "checkout") {
     pauseAuto(decision.reason);
     return;
   }
 
-  log(`${t(settings.lang, "freeOk")} (${totalText})`);
-
-  // Re-check immediately before any confirming click.
   const again = decideFreeCart({
-    empty: detectEmptyCart(),
+    empty: false,
     totalText: collectTotalText(),
     itemPriceTexts: collectItemPriceTexts(),
-    cartText: pageText(),
+    cartText: collectCartItemText(),
   });
   if (again.action !== "checkout") {
-    pauseAuto(again.reason || "Warenkorb hat sich vor dem Kauf geändert");
+    pauseAuto(again.reason);
     return;
   }
 
-  tickRequiredLegalCheckbox();
+  log(`${t(settings.lang, "freeOk")} (${totalText})`);
+  tickConsentCheckboxes();
 
-  const confirm = findConfirmButton();
-  if (confirm) {
-    session = { ...session, awaitingThankYou: true, consecutiveErrors: 0 };
-    saveSession(session);
-    if (!safeClick(confirm)) {
-      pauseAuto("Bestätigungsschaltfläche ist gesperrt");
-      return;
-    }
-    log("Bestätigung geklickt");
+  // React enables the purchase button only after the consent click.
+  await wait(isTestHarness() ? 50 : 250);
+
+  const recheck = decideFreeCart({
+    empty: false,
+    totalText: collectTotalText(),
+    itemPriceTexts: collectItemPriceTexts(),
+    cartText: collectCartItemText(),
+  });
+  if (recheck.action !== "checkout") {
+    pauseAuto(recheck.reason);
     return;
   }
 
-  const cont = findContinueCheckoutButton();
-  if (cont && safeClick(cont)) {
-    log("Weiter zur Kasse geklickt");
+  const button = findPurchaseButton();
+  if (!button) {
+    log("Kaufschaltfläche noch nicht bereit");
     return;
   }
+  if (iframeClicked) return;
 
-  session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
+  iframeClicked = true;
+  session = { ...loadSession(), purchaseClickedAt: Date.now(), consecutiveErrors: 0 };
   saveSession(session);
-  log("Keine Checkout-Schaltfläche gefunden");
+  if (!safeClick(button)) {
+    iframeClicked = false;
+    pauseAuto("Kaufschaltfläche ist gesperrt");
+    return;
+  }
+  log("Bestellen und bezahlen geklickt");
+
+  await wait(isTestHarness() ? 200 : 1500);
+  const blocker = detectVisibleBlocker();
+  if (blocker) pauseAuto(t(settings.lang, blocker));
 }
 
-function isCheckoutCartPage(): boolean {
-  if (isLocalMock()) return true;
-  if (location.hostname !== CHECKOUT_HOST) return false;
-  const path = location.pathname.toLowerCase();
-  return path === "/" || path.includes("/cart") || path.includes("buynow");
+function handleConfirmation(): void {
+  const orderNumber = readOrderNumber() || location.pathname.split("/").pop() || "";
+  session = loadSession();
+  if (orderNumber && !session.countedOrders.includes(orderNumber)) {
+    session = {
+      ...session,
+      purchases: session.purchases + 1,
+      lastOrderNumber: orderNumber,
+      countedOrders: [...session.countedOrders, orderNumber].slice(-50),
+      purchaseClickedAt: null,
+      consecutiveErrors: 0,
+    };
+    saveSession(session);
+    log(`Gratis-Checkout abgeschlossen (${session.purchases}), Bestellung ${orderNumber}`);
+  }
+
+  const target =
+    readRedirectUrl() ||
+    `https://store.playstation.com/${storeLocalePath()}${STORE_LATEST_PATH}`;
+  const delay = isTestHarness() ? 1600 : 2500;
+  window.setTimeout(() => {
+    if (!loadSettings().running) return;
+    if (isTestHarness()) {
+      location.assign("/de-de/pages/latest");
+      return;
+    }
+    location.assign(target);
+  }, delay);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
 function start(): void {
-  settings = { ...settings, running: true };
-  session = { ...session, pausedReason: null, consecutiveErrors: 0 };
+  settings = { ...loadSettings(), running: true };
+  session = { ...loadSession(), pausedReason: null, consecutiveErrors: 0, purchaseClickedAt: null };
   saveSettings(settings);
   saveSession(session);
+  iframeClicked = false;
   log(t(settings.lang, "running"));
-  schedule(isLocalMock() ? 200 : 500);
+  schedule(isTestHarness() ? 150 : 400);
 }
 
 function stop(): void {
-  settings = { ...settings, running: false };
-  session = { ...session, pausedReason: null };
+  settings = { ...loadSettings(), running: false };
+  session = { ...loadSession(), pausedReason: null, purchaseClickedAt: null };
   saveSettings(settings);
   saveSession(session);
   if (timer != null) window.clearTimeout(timer);
@@ -296,39 +339,42 @@ function stop(): void {
 }
 
 export function boot(): void {
-  if (document.getElementById(PANEL_HOST) && isTopWindow()) {
-    /* already mounted */
+  if (!document.documentElement) {
+    document.addEventListener("DOMContentLoaded", () => boot(), { once: true });
+    return;
   }
 
   settings = loadSettings();
-  session = loadSession();
 
-  if (isTopWindow()) {
+  if (isTopWindow() && isStoreHost()) {
+    session = resetSessionIfNewStoreVisit();
+  } else {
+    session = loadSession();
+  }
+
+  if (isTopWindow() && (isStoreHost() || isCheckoutHost())) {
     shadow = ensurePanel({
       onStart: start,
       onStop: stop,
       onLang: () => {
-        settings = { ...settings, lang: settings.lang === "de" ? "en" : "de" };
+        settings = { ...loadSettings(), lang: loadSettings().lang === "de" ? "en" : "de" };
         saveSettings(settings);
         refreshPanel();
       },
       onInterval: (value) => {
-        settings = { ...settings, intervalSec: clampIntervalSec(value) };
+        settings = { ...loadSettings(), intervalSec: clampIntervalSec(value) };
         saveSettings(settings);
         refreshPanel();
       },
       onMaxPurchases: (value) => {
-        settings = { ...settings, maxPurchases: clampMaxPurchases(value) };
+        settings = { ...loadSettings(), maxPurchases: clampMaxPurchases(value) };
         saveSettings(settings);
         refreshPanel();
       },
     });
     refreshPanel();
+    watchSharedState(() => refreshPanel());
   }
 
-  // Auto mode stays off until the user presses Start. A previous Start is
-  // restored so checkout navigation can continue in the same browser session.
-  if (settings.running) {
-    schedule(isLocalMock() ? 250 : 800);
-  }
+  if (settings.running) schedule(isTestHarness() ? 200 : 700);
 }

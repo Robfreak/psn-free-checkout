@@ -7,7 +7,8 @@ import {
 import type { Lang } from "./i18n";
 
 export const STORAGE_KEY = "psn-free-checkout-v1";
-export const SESSION_KEY = "psn-free-checkout-session-v1";
+export const RUNTIME_KEY = "psn-free-checkout-runtime-v1";
+export const SESSION_MARK = "psn-free-checkout-session-mark";
 
 export interface Settings {
   lang: Lang;
@@ -18,22 +19,23 @@ export interface Settings {
 }
 
 export interface SessionState {
+  sessionId: string;
   purchases: number;
   pausedReason: string | null;
   lastTotal: string | null;
+  lastOrderNumber: string | null;
+  countedOrders: string[];
   log: string[];
   consecutiveErrors: number;
-  awaitingThankYou: boolean;
+  purchaseClickedAt: number | null;
 }
 
 declare function GM_getValue<T>(key: string, fallback: T): T;
 declare function GM_setValue(key: string, value: unknown): void;
-declare const GM:
-  | {
-      getValue?: <T>(key: string, fallback: T) => Promise<T> | T;
-      setValue?: (key: string, value: unknown) => Promise<void> | void;
-    }
-  | undefined;
+declare function GM_addValueChangeListener(
+  key: string,
+  listener: (key: string, oldValue: unknown, newValue: unknown, remote: boolean) => void,
+): void;
 
 export const DEFAULT_SETTINGS: Settings = {
   lang: "de",
@@ -43,14 +45,19 @@ export const DEFAULT_SETTINGS: Settings = {
   notifications: true,
 };
 
-export const DEFAULT_SESSION: SessionState = {
-  purchases: 0,
-  pausedReason: null,
-  lastTotal: null,
-  log: [],
-  consecutiveErrors: 0,
-  awaitingThankYou: false,
-};
+export function emptySession(sessionId = ""): SessionState {
+  return {
+    sessionId,
+    purchases: 0,
+    pausedReason: null,
+    lastTotal: null,
+    lastOrderNumber: null,
+    countedOrders: [],
+    log: [],
+    consecutiveErrors: 0,
+    purchaseClickedAt: null,
+  };
+}
 
 function readLocal<T>(key: string, fallback: T): T {
   try {
@@ -66,34 +73,37 @@ function writeLocal(key: string, value: unknown): void {
   try {
     localStorage.setItem(key, JSON.stringify(value));
   } catch {
-    /* ignore quota / private mode */
+    /* ignore */
   }
+}
+
+function readShared<T>(key: string, fallback: T): T {
+  try {
+    if (typeof GM_getValue === "function") {
+      const value = GM_getValue(key, fallback) as T;
+      return value == null ? fallback : value;
+    }
+  } catch {
+    /* fall through */
+  }
+  return readLocal(key, fallback);
+}
+
+function writeShared(key: string, value: unknown): void {
+  try {
+    if (typeof GM_setValue === "function") GM_setValue(key, value);
+  } catch {
+    /* fall through */
+  }
+  writeLocal(key, value);
 }
 
 export function loadSettings(): Settings {
-  let stored: Partial<Settings> = {};
-  try {
-    if (typeof GM_getValue === "function") {
-      stored = GM_getValue(STORAGE_KEY, {}) as Partial<Settings>;
-    } else {
-      stored = readLocal(STORAGE_KEY, {});
-    }
-  } catch {
-    stored = readLocal(STORAGE_KEY, {});
-  }
-  return normalizeSettings(stored);
+  return normalizeSettings(readShared<Partial<Settings>>(STORAGE_KEY, {}));
 }
 
 export function saveSettings(settings: Settings): void {
-  const normalized = normalizeSettings(settings);
-  try {
-    if (typeof GM_setValue === "function") {
-      GM_setValue(STORAGE_KEY, normalized);
-    }
-  } catch {
-    /* fall through to localStorage */
-  }
-  writeLocal(STORAGE_KEY, normalized);
+  writeShared(STORAGE_KEY, normalizeSettings(settings));
 }
 
 export function normalizeSettings(input: Partial<Settings> | null | undefined): Settings {
@@ -108,36 +118,57 @@ export function normalizeSettings(input: Partial<Settings> | null | undefined): 
 }
 
 export function loadSession(): SessionState {
-  try {
-    const raw = sessionStorage.getItem(SESSION_KEY);
-    if (!raw) return { ...DEFAULT_SESSION, log: [] };
-    const parsed = JSON.parse(raw) as Partial<SessionState>;
-    return {
-      purchases: Number(parsed.purchases) || 0,
-      pausedReason: parsed.pausedReason ?? null,
-      lastTotal: parsed.lastTotal ?? null,
-      log: Array.isArray(parsed.log) ? parsed.log.slice(-20) : [],
-      consecutiveErrors: Number(parsed.consecutiveErrors) || 0,
-      awaitingThankYou: parsed.awaitingThankYou === true,
-    };
-  } catch {
-    return { ...DEFAULT_SESSION, log: [] };
-  }
+  const stored = readShared<Partial<SessionState>>(RUNTIME_KEY, emptySession());
+  return {
+    ...emptySession(stored.sessionId || ""),
+    ...stored,
+    purchases: Number(stored.purchases) || 0,
+    countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
+    log: Array.isArray(stored.log) ? stored.log.slice(-20) : [],
+    consecutiveErrors: Number(stored.consecutiveErrors) || 0,
+    purchaseClickedAt: stored.purchaseClickedAt ?? null,
+  };
 }
 
 export function saveSession(session: SessionState): void {
-  try {
-    sessionStorage.setItem(
-      SESSION_KEY,
-      JSON.stringify({ ...session, log: session.log.slice(-20) }),
-    );
-  } catch {
-    /* ignore */
-  }
+  writeShared(RUNTIME_KEY, { ...session, log: session.log.slice(-20) });
 }
 
 export function pushLog(session: SessionState, message: string): SessionState {
   const stamp = new Date().toLocaleTimeString();
   const log = [...session.log, `${stamp} ${message}`].slice(-20);
   return { ...session, log };
+}
+
+/** New browser session on the store origin resets the purchase counter. */
+export function resetSessionIfNewStoreVisit(): SessionState {
+  let mark = "";
+  try {
+    mark = sessionStorage.getItem(SESSION_MARK) || "";
+  } catch {
+    mark = "";
+  }
+  const current = loadSession();
+  if (mark && current.sessionId === mark) return current;
+  const sessionId = mark || `${Date.now()}`;
+  try {
+    sessionStorage.setItem(SESSION_MARK, sessionId);
+  } catch {
+    /* ignore */
+  }
+  const fresh = emptySession(sessionId);
+  saveSession(fresh);
+  return fresh;
+}
+
+export function watchSharedState(onChange: () => void): void {
+  try {
+    if (typeof GM_addValueChangeListener === "function") {
+      GM_addValueChangeListener(RUNTIME_KEY, () => onChange());
+      GM_addValueChangeListener(STORAGE_KEY, () => onChange());
+    }
+  } catch {
+    /* polling in the top frame covers managers without this API */
+  }
+  window.setInterval(onChange, 1000);
 }

@@ -2,17 +2,16 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.0.0
+// @version      1.1.0
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
 // @match        https://store.playstation.com/*
 // @match        https://checkout.playstation.com/*
-// @match        http://localhost/*
-// @match        http://127.0.0.1/*
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_notification
+// @grant        GM_addValueChangeListener
 // @grant        GM.getValue
 // @grant        GM.setValue
 // @grant        GM.notification
@@ -328,97 +327,71 @@
     return backoffDelayMs(jittered, consecutiveErrors);
   }
 
+  // src/core/cart-count.ts
+  function parseHeaderCartCount(ariaLabel, visibleText2) {
+    const text = visibleText2.replace(/\s+/g, " ").trim();
+    if (/^\d+$/.test(text)) return Number(text);
+    const label = ariaLabel.replace(/\s+/g, " ").trim();
+    const fromLabel = label.match(/(\d+)/);
+    if (fromLabel) return Number(fromLabel[1]);
+    return 0;
+  }
+  function isCartButtonLabel(ariaLabel) {
+    return /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|carrello|carrinho)/i.test(
+      ariaLabel
+    );
+  }
+
   // src/selectors.ts
   var SELECTORS = {
-    cartItem: [
-      '[data-testid="unified-cart-item-tile"]',
-      '[data-testid="cart-item"]',
-      ".cart-item",
-      ".unified-cart-item-tile"
+    cartItemList: ['[data-testid="unified-cart-items-list"]'],
+    cartItem: ['[data-testid="unified-cart-item-tile"]'],
+    itemPrice: ['[data-testid="item-price"]', '[data-testid="item-tile-price__final"]'],
+    itemFinalPrice: ['[data-testid="item-tile-price__final"]'],
+    totalLine: ['[data-testid="payment-summary-total-line"]'],
+    totalValue: ['[data-testid="payment-summary-line-value"]'],
+    totalLabel: ['[data-testid="payment-summary-line-label"]'],
+    confirmWrap: ['[data-testid="confirm-purchase-button"]'],
+    consentCheckbox: [
+      "input#verification-oneCommerceSIEEWarnings",
+      "input.verification-oneCommerceSIEEWarnings__checkbox",
+      'input[id^="verification-"][type="checkbox"]',
+      'input[class*="verification-"][type="checkbox"]'
     ],
-    cartItemList: [
-      '[data-testid="unified-cart-items-list"]',
-      ".cart-skus-list",
-      ".cart-screen"
-    ],
-    itemPrice: [
-      '[data-testid="item-price"]',
-      '[data-testid="item-tile-price__final"]',
-      '[data-testid="item-tile-price"]',
-      ".item-price",
-      ".item-tile-price"
-    ],
-    itemName: [
-      '[data-testid="item-tile-name-text"]',
-      ".item-tile-name-text"
-    ],
-    total: [
-      '[data-testid="order-total"]',
-      '[data-testid="cart-total"]',
-      ".total-price",
-      '[class*="total-price"]',
-      ".confirm-purchase__button-wrapper .psw-t-bold span:last-child"
-    ],
-    emptyCart: [
-      '[data-testid="cart-empty"]',
-      ".cart-empty",
-      ".checkout-container-empty"
-    ],
-    confirmButton: [
-      "button.confirm-purchase__button",
-      ".confirm-purchase__button",
-      'button[data-testid="confirm-purchase"]',
-      'button[data-qa*="confirm-purchase"]'
-    ],
-    continueCheckout: [
-      'button[data-testid="continue-checkout"]',
-      'a[href*="checkout.playstation.com"]'
-    ],
-    passwordForm: [
+    passwordInput: ['input[type="password"]'],
+    passwordTestId: ['[data-testid*="password"]'],
+    paymentForm: [
+      'form[data-testid*="payment"]',
+      'form[data-testid*="card"]',
+      '[data-testid*="add-payment"]',
+      '[data-testid*="payment-form"]',
       '[data-testid="password-form"]',
-      '[data-testid="password-form__input"]',
-      'input[type="password"]',
-      ".unified-cart__password-form"
+      'input[autocomplete="cc-number"]',
+      'input[name*="cardNumber"]',
+      'input[id*="cardNumber"]'
     ],
-    cartOpen: [
-      'a[href*="checkout.playstation.com/cart"]',
-      'button[aria-label*="art" i]',
-      'a[aria-label*="art" i]',
-      'button[aria-label*="inkauf" i]',
-      'a[href*="/cart"]'
+    cartIframe: [
+      'iframe[src*="checkout.playstation.com"][src*="/cart"]',
+      'iframe[src*="checkout.playstation.com/unified/cart"]',
+      'iframe[src*="/unified/cart"]'
     ],
-    legalCheckbox: [
-      'input[type="checkbox"]'
-    ]
+    confirmation: [
+      '[data-qa="order-confirmation-greeting"]',
+      '[data-testid="order-confirmation-screen"]',
+      '[data-testid="order-celebrate"]',
+      '[data-testid="post-purchase-work-stream"]'
+    ],
+    orderNumber: ['[data-testid="order-number-value"]']
   };
-  var BUTTON_TEXT = {
-    confirm: [
-      "kauf best\xE4tigen",
-      "bestellen und bezahlen",
-      "bestellung aufgeben",
-      "kaufen best\xE4tigen",
-      "confirm purchase",
-      "order & pay",
-      "order and pay",
-      "place order",
-      "confirm pre-order",
-      "vorbestellung best\xE4tigen"
-    ],
-    continueCheckout: [
-      "weiter zur kasse",
-      "zur kasse",
-      "zur kasse gehen",
-      "continue to checkout",
-      "proceed to checkout",
-      "checkout"
-    ],
-    viewCart: [
-      "einkaufswagen anzeigen",
-      "view cart",
-      "dein einkaufswagen",
-      "your cart"
-    ]
-  };
+  var PURCHASE_ARIA = [
+    "bestellen und bezahlen",
+    "order & pay",
+    "order and pay",
+    "kauf best\xE4tigen",
+    "confirm purchase",
+    "place order",
+    "bestellung aufgeben"
+  ];
   var DENY_CLICK_TEXT = [
     "guthaben hinzuf\xFCgen",
     "add funds",
@@ -427,66 +400,16 @@
     "add new payment method",
     "abonnieren",
     "subscribe",
-    "playstation plus",
-    "ps plus",
-    "wallet",
-    "guthaben aufladen",
-    "top up",
-    "sign in",
-    "anmelden",
-    "einloggen"
+    "aktionscode",
+    "redeem",
+    "entfernen",
+    "remove",
+    "schlie\xDFen",
+    "close"
   ];
-  var EMPTY_CART_TEXT = [
-    "dein einkaufswagen ist leer",
-    "your cart is empty",
-    "warenkorb ist leer"
-  ];
-  var THANK_YOU_TEXT = [
-    "vielen dank",
-    "bestellung erhalten",
-    "thank you",
-    "order received",
-    "thank you for your purchase"
-  ];
-  var TOTAL_LABELS = [
-    "gesamtbetrag heute",
-    "gesamtbetrag",
-    "gesamtpreis der bestellung",
-    "zwischensumme",
-    "total today",
-    "order total",
-    "estimated total",
-    "voraussichtlicher gesamtbetrag",
-    "total",
-    "gesamt"
-  ];
-  var BLOCKER_TEXT = {
-    password: [
-      "gib dein passwort ein",
-      "passwort eingeben",
-      "enter your password",
-      "password required",
-      "passwort an kasse"
-    ],
-    payment: [
-      "bitte f\xFCge eine zahlungsmethode hinzu",
-      "please add a payment method",
-      "add a payment method to continue",
-      "guthaben reicht nicht aus",
-      "insufficient funds",
-      "you need to have a payment method"
-    ],
-    captcha: [
-      "captcha",
-      "recaptcha",
-      "hcaptcha",
-      "ich bin kein roboter",
-      "i'm not a robot"
-    ]
-  };
-  var CHECKOUT_CART_URL = "https://checkout.playstation.com/cart";
   var STORE_HOST = "store.playstation.com";
   var CHECKOUT_HOST = "checkout.playstation.com";
+  var STORE_LATEST_PATH = "/pages/latest";
 
   // src/dom.ts
   function visibleText(el) {
@@ -495,8 +418,9 @@
   }
   function isVisible(el) {
     if (!el || !(el instanceof HTMLElement)) return false;
+    if (el.hidden) return false;
     const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+    if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
       return false;
     }
     const rect = el.getBoundingClientRect();
@@ -535,143 +459,137 @@
     const hay = normalizeLabel(text);
     return DENY_CLICK_TEXT.some((label) => hay.includes(label));
   }
-  function pageText() {
-    return normalizeLabel(document.body?.innerText || document.body?.textContent || "");
-  }
-  function detectEmptyCart() {
-    if (queryFirst(SELECTORS.emptyCart) && isVisible(queryFirst(SELECTORS.emptyCart))) {
-      return true;
+  function findHeaderCartButton() {
+    const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
+    for (const node of nodes) {
+      if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
+      const label = node.getAttribute("aria-label") || "";
+      if (isCartButtonLabel(label)) return node;
     }
-    const text = pageText();
-    return EMPTY_CART_TEXT.some((label) => text.includes(label));
-  }
-  function detectThankYou() {
-    const path = location.pathname.toLowerCase();
-    if (path.includes("thankyou") || path.includes("order-confirmation")) return true;
-    const text = pageText();
-    return THANK_YOU_TEXT.some((label) => text.includes(label)) && !detectEmptyCart();
-  }
-  function detectBlocker() {
-    const passwordEl = queryFirst(SELECTORS.passwordForm);
-    if (passwordEl && (passwordEl instanceof HTMLInputElement || isVisible(passwordEl) || document.querySelector('input[type="password"]'))) {
-      const input = document.querySelector('input[type="password"]');
-      if (input && isVisible(input) || passwordEl && isVisible(passwordEl)) return "password";
-    }
-    if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha')) {
-      return "captcha";
-    }
-    const text = pageText();
-    if (BLOCKER_TEXT.captcha.some((label) => text.includes(label))) return "captcha";
-    if (BLOCKER_TEXT.password.some((label) => text.includes(label))) return "password";
-    if (BLOCKER_TEXT.payment.some((label) => text.includes(label))) return "payment";
     return null;
   }
-  function collectItemPriceTexts() {
-    const items = queryAll(SELECTORS.cartItem).filter((el) => isVisible(el) || el.textContent);
-    const prices = [];
-    if (items.length) {
-      for (const item of items) {
-        const priceEl = queryFirst(SELECTORS.itemPrice, item);
-        const text = visibleText(priceEl);
-        if (text) prices.push(text);
-      }
-      if (prices.length) return prices;
+  function readHeaderCartCount() {
+    const button = findHeaderCartButton();
+    if (!button) return null;
+    return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
+  }
+  function findCartIframe() {
+    for (const el of queryAll(SELECTORS.cartIframe)) {
+      if (el instanceof HTMLIFrameElement && isVisible(el)) return el;
     }
-    for (const el of queryAll(SELECTORS.itemPrice)) {
-      if (!isVisible(el) && !el.textContent) continue;
-      const text = visibleText(el);
-      if (text) prices.push(text);
+    return null;
+  }
+  function cartTiles() {
+    return queryAll(SELECTORS.cartItem);
+  }
+  function collectItemPriceTexts() {
+    const prices = [];
+    for (const tile of cartTiles()) {
+      const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
+      const itemPrice = tile.querySelector('[data-testid="item-price"]');
+      const chosen = visibleText(finalPrice) || visibleText(itemPrice);
+      if (chosen) prices.push(chosen);
+      const other = visibleText(itemPrice);
+      if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
     }
     return prices;
   }
+  function collectCartItemText() {
+    return cartTiles().map((tile) => visibleText(tile)).join(" ");
+  }
   function collectTotalText() {
-    for (const el of queryAll(SELECTORS.total)) {
-      const text = visibleText(el);
-      if (text && looksLikePriceOrFree(text)) return text;
+    const line = queryFirst(SELECTORS.totalLine);
+    if (!line) return null;
+    const value = queryFirst(SELECTORS.totalValue, line);
+    const text = visibleText(value);
+    return text || null;
+  }
+  function cartReady() {
+    return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
+  }
+  function tickConsentCheckboxes() {
+    let ticked = 0;
+    const boxes = /* @__PURE__ */ new Set();
+    for (const el of queryAll(SELECTORS.consentCheckbox)) {
+      if (el instanceof HTMLInputElement) boxes.add(el);
     }
-    const candidates = Array.from(document.querySelectorAll("div, span, p, strong, td, dd, dt, li"));
-    for (const label of TOTAL_LABELS) {
-      for (const el of candidates) {
-        const text = visibleText(el);
-        if (!text || text.length > 80) continue;
-        const lower = text.toLowerCase();
-        if (!lower.includes(label)) continue;
-        const extracted = extractPriceFromLabeledText(text);
-        if (extracted) return extracted;
-        const sibling = el.nextElementSibling;
-        const siblingText = visibleText(sibling);
-        if (siblingText && looksLikePriceOrFree(siblingText)) return siblingText;
-      }
-    }
-    return null;
-  }
-  function looksLikePriceOrFree(text) {
-    return /(\d|[€$£]|free|kostenlos|gratis|inbegriffen|enthalten|included)/i.test(text);
-  }
-  function extractPriceFromLabeledText(text) {
-    const free = text.match(/\b(free|kostenlos|gratis|inbegriffen|enthalten|included)\b/i);
-    if (free) return free[1];
-    const amount = text.match(/-?\s*(?:€|\$|£)?\s*\d[\d\s.,]*\s*(?:€|\$|£|EUR|USD)?/i);
-    return amount ? amount[0].trim() : null;
-  }
-  function buttonLabel(el) {
-    const aria = el.getAttribute("aria-label") || "";
-    return normalizeLabel(`${visibleText(el)} ${aria}`);
-  }
-  function findButtonByText(labels) {
-    const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
-    for (const node of nodes) {
-      if (!(node instanceof HTMLElement)) continue;
-      if (!isVisible(node) && node.offsetParent === null) continue;
-      const label = buttonLabel(node);
-      if (!label || isDeniedClick(label)) continue;
-      if (labels.some((want) => label === want || label.includes(want))) {
-        return node;
-      }
-    }
-    return null;
-  }
-  function findConfirmButton() {
-    for (const el of queryAll(SELECTORS.confirmButton)) {
-      if (!(el instanceof HTMLElement)) continue;
-      const label = buttonLabel(el);
-      if (isDeniedClick(label)) continue;
-      if (el instanceof HTMLButtonElement && el.disabled) continue;
-      return el;
-    }
-    return findButtonByText(BUTTON_TEXT.confirm);
-  }
-  function findContinueCheckoutButton() {
-    const bySelector = queryFirst(SELECTORS.continueCheckout);
-    if (bySelector instanceof HTMLElement && !isDeniedClick(buttonLabel(bySelector))) {
-      return bySelector;
-    }
-    return findButtonByText(BUTTON_TEXT.continueCheckout);
-  }
-  function findCartOpener() {
-    for (const el of queryAll(SELECTORS.cartOpen)) {
-      if (el instanceof HTMLElement && isVisible(el)) return el;
-    }
-    return findButtonByText(BUTTON_TEXT.viewCart);
-  }
-  var LEGAL_HINT = /(sofortigen zugriff|immediate access|widerruf|cancellation|zugriff auf|request immediate)/i;
-  function tickRequiredLegalCheckbox() {
-    const boxes = queryAll(SELECTORS.legalCheckbox);
-    let ticked = false;
+    document.querySelectorAll('label.verification-warning, label[for^="verification-"]').forEach((label) => {
+      const id = label.getAttribute("for");
+      const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
+      if (input instanceof HTMLInputElement) boxes.add(input);
+    });
     for (const box of boxes) {
-      if (!(box instanceof HTMLInputElement) || box.type !== "checkbox" || box.checked) continue;
-      const wrap = box.closest("label, div, li, p") || box.parentElement;
-      const text = visibleText(wrap);
-      if (LEGAL_HINT.test(text)) {
-        box.click();
-        ticked = true;
-      }
+      if (box.type !== "checkbox" || box.checked || box.disabled) continue;
+      if (!isVisible(box) && !isVisible(box.closest("label") || box.parentElement)) continue;
+      box.click();
+      ticked += 1;
     }
     return ticked;
   }
+  function findPurchaseButton() {
+    const wrap = queryFirst(SELECTORS.confirmWrap);
+    const inner = wrap?.querySelector('button[type="button"], button');
+    const candidates = [];
+    if (inner instanceof HTMLButtonElement) candidates.push(inner);
+    document.querySelectorAll("button[aria-label]").forEach((button) => {
+      if (!(button instanceof HTMLButtonElement)) return;
+      const aria = normalizeLabel(button.getAttribute("aria-label") || "");
+      if (PURCHASE_ARIA.some((label) => aria === label || aria.includes(label))) {
+        candidates.push(button);
+      }
+    });
+    for (const button of candidates) {
+      const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`;
+      if (isDeniedClick(label)) continue;
+      if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
+      if (!isVisible(button)) continue;
+      return button;
+    }
+    return null;
+  }
+  function detectVisibleBlocker() {
+    const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]'));
+    if (passwordInputs.some((el) => isVisible(el))) return "password";
+    const passwordNodes = Array.from(document.querySelectorAll('[data-testid*="password"]'));
+    if (passwordNodes.some((el) => isVisible(el))) return "password";
+    for (const selector of SELECTORS.paymentForm) {
+      try {
+        const nodes = Array.from(document.querySelectorAll(selector));
+        if (nodes.some((el) => isVisible(el))) return "payment";
+      } catch {
+      }
+    }
+    const captcha = document.querySelector(
+      'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha'
+    );
+    if (captcha && isVisible(captcha)) return "captcha";
+    return null;
+  }
+  function isOrderConfirmationPage() {
+    if (/\/post-purchase\/order-confirmation\//i.test(location.pathname)) return true;
+    return queryAll(SELECTORS.confirmation).some((el) => isVisible(el) || visibleText(el));
+  }
+  function readOrderNumber() {
+    const el = queryFirst(SELECTORS.orderNumber);
+    const text = visibleText(el);
+    return text || null;
+  }
+  function readRedirectUrl() {
+    try {
+      const url = new URL(location.href);
+      const redirect = url.searchParams.get("redirectUrl");
+      if (redirect && /^https:\/\/store\.playstation\.com\//i.test(redirect)) return redirect;
+    } catch {
+    }
+    return null;
+  }
+  function storeLocalePath() {
+    const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
+    return match ? match[1].toLowerCase() : "de-de";
+  }
   function safeClick(el) {
     if (!el) return false;
-    const label = buttonLabel(el);
+    const label = `${visibleText(el)} ${el.getAttribute("aria-label") || ""}`;
     if (isDeniedClick(label)) return false;
     el.click();
     return true;
@@ -686,7 +604,8 @@
       status: "Status",
       interval: "Intervall (s)",
       maxPurchases: "Max. K\xE4ufe",
-      completed: "Gratis-Checkouts",
+      completed: "Bestellungen",
+      lastOrder: "Letzte Bestellung",
       lastTotal: "Letzte Summe",
       log: "Protokoll",
       langToggle: "EN",
@@ -699,7 +618,7 @@
       blocked: "Abbruch",
       limit: "Limit f\xFCr diese Sitzung erreicht",
       password: "Passwort verlangt \u2014 bitte selbst fortfahren",
-      payment: "Zahlung oder Guthaben verlangt \u2014 gestoppt",
+      payment: "Zahlung oder Karteneingabe verlangt \u2014 gestoppt",
       captcha: "CAPTCHA erkannt \u2014 gestoppt",
       none: "\u2014"
     },
@@ -710,7 +629,8 @@
       status: "Status",
       interval: "Interval (s)",
       maxPurchases: "Max purchases",
-      completed: "Free checkouts",
+      completed: "Orders",
+      lastOrder: "Last order",
       lastTotal: "Last total",
       log: "Log",
       langToggle: "DE",
@@ -723,7 +643,7 @@
       blocked: "Aborted",
       limit: "Session purchase limit reached",
       password: "Password required \u2014 continue yourself",
-      payment: "Payment or wallet top-up required \u2014 stopped",
+      payment: "Payment or card entry required \u2014 stopped",
       captcha: "CAPTCHA detected \u2014 stopped",
       none: "\u2014"
     }
@@ -760,7 +680,7 @@
       host.style.zIndex = "2147483646";
       host.style.right = "12px";
       host.style.bottom = "12px";
-      document.documentElement.appendChild(host);
+      (document.documentElement || document.body).appendChild(host);
     }
     const shadow2 = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     if (!shadow2.getElementById("pfc-panel")) {
@@ -779,10 +699,12 @@
     setText(shadow2, "pfc-interval-label", t(lang, "interval"));
     setText(shadow2, "pfc-max-label", t(lang, "maxPurchases"));
     setText(shadow2, "pfc-count-label", t(lang, "completed"));
+    setText(shadow2, "pfc-order-label", t(lang, "lastOrder"));
     setText(shadow2, "pfc-total-label", t(lang, "lastTotal"));
     setText(shadow2, "pfc-log-label", t(lang, "log"));
     setText(shadow2, "pfc-status", status);
     setText(shadow2, "pfc-count", String(session2.purchases));
+    setText(shadow2, "pfc-order", session2.lastOrderNumber || t(lang, "none"));
     setText(shadow2, "pfc-total", session2.lastTotal || t(lang, "none"));
     const interval = shadow2.getElementById("pfc-interval");
     if (interval && document.activeElement !== interval) interval.value = String(settings2.intervalSec);
@@ -876,6 +798,7 @@
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
       <div class="row"><label class="muted grow" id="pfc-max-label"></label><input id="pfc-max" type="number" min="1" step="1"></div>
       <div class="row"><span class="muted" id="pfc-count-label"></span><span id="pfc-count"></span></div>
+      <div class="row"><span class="muted" id="pfc-order-label"></span><span id="pfc-order"></span></div>
       <div class="row"><span class="muted" id="pfc-total-label"></span><span id="pfc-total"></span></div>
       <div class="muted" id="pfc-log-label"></div>
       <pre id="pfc-log"></pre>
@@ -885,15 +808,21 @@
 
   // src/storage.ts
   var STORAGE_KEY = "psn-free-checkout-v1";
-  var SESSION_KEY = "psn-free-checkout-session-v1";
-  var DEFAULT_SESSION = {
-    purchases: 0,
-    pausedReason: null,
-    lastTotal: null,
-    log: [],
-    consecutiveErrors: 0,
-    awaitingThankYou: false
-  };
+  var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
+  var SESSION_MARK = "psn-free-checkout-session-mark";
+  function emptySession(sessionId = "") {
+    return {
+      sessionId,
+      purchases: 0,
+      pausedReason: null,
+      lastTotal: null,
+      lastOrderNumber: null,
+      countedOrders: [],
+      log: [],
+      consecutiveErrors: 0,
+      purchaseClickedAt: null
+    };
+  }
   function readLocal(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -909,28 +838,28 @@
     } catch {
     }
   }
-  function loadSettings() {
-    let stored = {};
+  function readShared(key, fallback) {
     try {
       if (typeof GM_getValue === "function") {
-        stored = GM_getValue(STORAGE_KEY, {});
-      } else {
-        stored = readLocal(STORAGE_KEY, {});
+        const value = GM_getValue(key, fallback);
+        return value == null ? fallback : value;
       }
     } catch {
-      stored = readLocal(STORAGE_KEY, {});
     }
-    return normalizeSettings(stored);
+    return readLocal(key, fallback);
+  }
+  function writeShared(key, value) {
+    try {
+      if (typeof GM_setValue === "function") GM_setValue(key, value);
+    } catch {
+    }
+    writeLocal(key, value);
+  }
+  function loadSettings() {
+    return normalizeSettings(readShared(STORAGE_KEY, {}));
   }
   function saveSettings(settings2) {
-    const normalized = normalizeSettings(settings2);
-    try {
-      if (typeof GM_setValue === "function") {
-        GM_setValue(STORAGE_KEY, normalized);
-      }
-    } catch {
-    }
-    writeLocal(STORAGE_KEY, normalized);
+    writeShared(STORAGE_KEY, normalizeSettings(settings2));
   }
   function normalizeSettings(input) {
     const src = input ?? {};
@@ -943,44 +872,61 @@
     };
   }
   function loadSession() {
-    try {
-      const raw = sessionStorage.getItem(SESSION_KEY);
-      if (!raw) return { ...DEFAULT_SESSION, log: [] };
-      const parsed = JSON.parse(raw);
-      return {
-        purchases: Number(parsed.purchases) || 0,
-        pausedReason: parsed.pausedReason ?? null,
-        lastTotal: parsed.lastTotal ?? null,
-        log: Array.isArray(parsed.log) ? parsed.log.slice(-20) : [],
-        consecutiveErrors: Number(parsed.consecutiveErrors) || 0,
-        awaitingThankYou: parsed.awaitingThankYou === true
-      };
-    } catch {
-      return { ...DEFAULT_SESSION, log: [] };
-    }
+    const stored = readShared(RUNTIME_KEY, emptySession());
+    return {
+      ...emptySession(stored.sessionId || ""),
+      ...stored,
+      purchases: Number(stored.purchases) || 0,
+      countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
+      log: Array.isArray(stored.log) ? stored.log.slice(-20) : [],
+      consecutiveErrors: Number(stored.consecutiveErrors) || 0,
+      purchaseClickedAt: stored.purchaseClickedAt ?? null
+    };
   }
   function saveSession(session2) {
-    try {
-      sessionStorage.setItem(
-        SESSION_KEY,
-        JSON.stringify({ ...session2, log: session2.log.slice(-20) })
-      );
-    } catch {
-    }
+    writeShared(RUNTIME_KEY, { ...session2, log: session2.log.slice(-20) });
   }
   function pushLog(session2, message) {
     const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString();
     const log2 = [...session2.log, `${stamp} ${message}`].slice(-20);
     return { ...session2, log: log2 };
   }
+  function resetSessionIfNewStoreVisit() {
+    let mark = "";
+    try {
+      mark = sessionStorage.getItem(SESSION_MARK) || "";
+    } catch {
+      mark = "";
+    }
+    const current = loadSession();
+    if (mark && current.sessionId === mark) return current;
+    const sessionId = mark || `${Date.now()}`;
+    try {
+      sessionStorage.setItem(SESSION_MARK, sessionId);
+    } catch {
+    }
+    const fresh = emptySession(sessionId);
+    saveSession(fresh);
+    return fresh;
+  }
+  function watchSharedState(onChange) {
+    try {
+      if (typeof GM_addValueChangeListener === "function") {
+        GM_addValueChangeListener(RUNTIME_KEY, () => onChange());
+        GM_addValueChangeListener(STORAGE_KEY, () => onChange());
+      }
+    } catch {
+    }
+    window.setInterval(onChange, 1e3);
+  }
 
   // src/runtime.ts
-  var PANEL_HOST = "psn-free-checkout-host";
   var settings = loadSettings();
   var session = loadSession();
   var timer = null;
   var busy = false;
   var shadow = null;
+  var iframeClicked = false;
   function isTopWindow() {
     try {
       return window.top === window;
@@ -988,27 +934,38 @@
       return true;
     }
   }
-  function isLocalMock() {
-    return location.hostname === "localhost" || location.hostname === "127.0.0.1";
-  }
-  function isCheckoutHost() {
-    return location.hostname === CHECKOUT_HOST || isLocalMock();
+  function isTestHarness() {
+    try {
+      return window.__PSN_FREE_CHECKOUT_TEST__ === true;
+    } catch {
+      return false;
+    }
   }
   function isStoreHost() {
-    return location.hostname === STORE_HOST || isLocalMock();
+    return location.hostname === STORE_HOST || isTestHarness();
+  }
+  function isCheckoutHost() {
+    return location.hostname === CHECKOUT_HOST || isTestHarness();
+  }
+  function isCartIframe() {
+    if (isTopWindow()) return false;
+    if (!isCheckoutHost()) return false;
+    return /\/cart\b/i.test(location.pathname) || /\/unified\/cart\b/i.test(location.pathname);
   }
   function log(message) {
-    session = pushLog(session, message);
+    session = pushLog(loadSession(), message);
     saveSession(session);
     refreshPanel();
   }
   function refreshPanel() {
     if (!shadow) return;
+    settings = loadSettings();
+    session = loadSession();
     renderPanel(shadow, settings, session, currentStatus());
   }
   function localizeReason(reason, lang) {
     if (lang === "en") return reason;
-    return reason.replace(/^cart is empty$/, "Warenkorb ist leer").replace(/^cart mentions a subscription$/, "Warenkorb erw\xE4hnt ein Abonnement").replace(/^no line-item prices found$/, "Keine Artikelpreise gefunden").replace(/^order total could not be found$/, "Bestellsumme nicht gefunden").replace(/^order total could not be parsed: /, "Bestellsumme nicht lesbar: ").replace(/^order total is negative /, "Bestellsumme ist negativ ").replace(/^order total is not zero /, "Bestellsumme ist nicht null ").replace(/^line item (\d+) price could not be parsed: /, "Artikel $1: Preis nicht lesbar: ").replace(/^line item (\d+) is negative /, "Artikel $1 ist negativ ").replace(/^line item (\d+) is not free /, "Artikel $1 ist nicht kostenlos ").replace(/^total is zero and every line item is free$/, "Summe ist null und jeder Artikel ist kostenlos");
+    return reason.replace(/^cart is empty$/, "Warenkorb ist leer").replace(/^cart mentions a subscription$/, "Warenkorb erw\xE4hnt ein Abonnement").replace(/^no line-item prices found$/, "Keine Artikelpreise gefunden").replace(/^order total could not be found$/, "Bestellsumme nicht gefunden").replace(/^order total could not be parsed: /, "Bestellsumme nicht lesbar: ").replace(/^order total is negative /, "Bestellsumme ist negativ ").replace(/^order total is not zero /, "Bestellsumme ist nicht null ").replace(/^line item (\d+) price could not be parsed: /, "Artikel $1: Preis nicht lesbar: ").replace(/^line item (\d+) is negative /, "Artikel $1 ist negativ ").replace(/^line item (\d+) is not free /, "Artikel $1 ist nicht kostenlos ");
   }
   function currentStatus() {
     const lang = settings.lang;
@@ -1016,24 +973,27 @@
     if (!settings.running) return t(lang, "idle");
     return t(lang, "running");
   }
-  function pauseAuto(reason, notify = true) {
-    settings = { ...settings, running: false };
-    session = { ...session, pausedReason: reason, consecutiveErrors: 0 };
+  function pauseAuto(reason) {
+    settings = { ...loadSettings(), running: false };
+    session = { ...loadSession(), pausedReason: reason, consecutiveErrors: 0, purchaseClickedAt: null };
     saveSettings(settings);
     saveSession(session);
     log(`${t(settings.lang, "blocked")}: ${localizeReason(reason, settings.lang)}`);
-    if (notify) notifyUser(t(settings.lang, "title"), reason, settings.notifications);
+    notifyUser(t(settings.lang, "title"), localizeReason(reason, settings.lang), settings.notifications);
     refreshPanel();
   }
   function schedule(delayMs) {
     if (timer != null) window.clearTimeout(timer);
+    settings = loadSettings();
     if (!settings.running) return;
-    const wait = delayMs ?? (isLocalMock() ? 400 : nextWaitMs(settings.intervalSec, session.consecutiveErrors));
+    const wait2 = delayMs ?? (isTestHarness() ? 350 : nextWaitMs(settings.intervalSec, loadSession().consecutiveErrors));
     timer = window.setTimeout(() => {
       void tick();
-    }, wait);
+    }, wait2);
   }
   async function tick() {
+    settings = loadSettings();
+    session = loadSession();
     if (!settings.running || busy) {
       schedule();
       return;
@@ -1042,7 +1002,7 @@
     try {
       await runCycle();
     } catch (error) {
-      session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
+      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
       saveSession(session);
       log(`Fehler: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
@@ -1058,134 +1018,157 @@
       pauseAuto(t(settings.lang, "limit"));
       return;
     }
-    if (detectThankYou()) {
-      if (session.awaitingThankYou) {
-        session = {
-          ...session,
-          purchases: session.purchases + 1,
-          awaitingThankYou: false,
-          consecutiveErrors: 0
-        };
-        saveSession(session);
-        log(`Gratis-Checkout abgeschlossen (${session.purchases})`);
-      }
-      if (isCheckoutHost() && !isLocalMock()) {
-        location.assign(CHECKOUT_CART_URL);
-      }
+    if (isTopWindow() && isCheckoutHost() && isOrderConfirmationPage()) {
+      handleConfirmation();
       return;
     }
-    const blocker = detectBlocker();
-    if (blocker === "password") {
-      pauseAuto(t(settings.lang, "password"));
+    if (isCartIframe()) {
+      await handleCartIframe();
       return;
     }
-    if (blocker === "captcha") {
-      pauseAuto(t(settings.lang, "captcha"));
-      return;
+    if (isTopWindow() && isStoreHost()) {
+      handleStoreTop();
     }
-    if (blocker === "payment") {
-      pauseAuto(t(settings.lang, "payment"));
-      return;
-    }
-    if (isStoreHost() && !isCheckoutCartPage()) {
-      if (detectEmptyCart()) {
-        log(t(settings.lang, "empty"));
+  }
+  function handleStoreTop() {
+    if (loadSession().purchaseClickedAt) {
+      const blocker = detectVisibleBlocker();
+      if (blocker) {
+        pauseAuto(t(settings.lang, blocker));
         return;
       }
-      const opener = findCartOpener();
-      if (opener && safeClick(opener)) {
-        log("Warenkorb ge\xF6ffnet");
-        return;
-      }
-      if (!isLocalMock()) {
-        log("Navigiere zum Warenkorb");
-        location.assign(CHECKOUT_CART_URL);
-      }
-      return;
     }
-    if (!isCheckoutCartPage() && !isLocalMock()) return;
-    if (detectEmptyCart()) {
-      session = { ...session, consecutiveErrors: 0 };
+    if (findCartIframe()) return;
+    const count = readHeaderCartCount();
+    if (count == null) {
+      session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
       saveSession(session);
+      log("Warenkorb-Schaltfl\xE4che nicht gefunden");
+      return;
+    }
+    if (count <= 0) {
       log(t(settings.lang, "empty"));
-      refreshPanel();
+      return;
+    }
+    const button = findHeaderCartButton();
+    if (button && safeClick(button)) {
+      log(`Warenkorb ge\xF6ffnet (${count})`);
+      return;
+    }
+    session = { ...loadSession(), consecutiveErrors: loadSession().consecutiveErrors + 1 };
+    saveSession(session);
+    log("Warenkorb konnte nicht ge\xF6ffnet werden");
+  }
+  async function handleCartIframe() {
+    if (session.purchaseClickedAt && Date.now() - session.purchaseClickedAt < 2e4) {
+      const blocker2 = detectVisibleBlocker();
+      if (blocker2) {
+        pauseAuto(t(settings.lang, blocker2));
+      }
+      return;
+    }
+    if (!cartReady()) {
+      log("Warenkorb im iframe noch nicht lesbar");
       return;
     }
     const itemPriceTexts = collectItemPriceTexts();
     const totalText = collectTotalText();
-    if (totalText) {
-      session = { ...session, lastTotal: totalText };
-      saveSession(session);
-    }
-    if (!itemPriceTexts.length && !totalText) {
-      session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
-      saveSession(session);
-      log("Warenkorb noch nicht lesbar");
-      return;
-    }
-    const decision = decideFreeCart({
+    session = { ...loadSession(), lastTotal: totalText };
+    saveSession(session);
+    const snapshot = {
       empty: false,
       totalText,
       itemPriceTexts,
-      cartText: pageText()
-    });
-    if (decision.action === "skip") {
-      log(t(settings.lang, "empty"));
-      return;
-    }
+      cartText: collectCartItemText()
+    };
+    const decision = decideFreeCart(snapshot);
     if (decision.action !== "checkout") {
       pauseAuto(decision.reason);
       return;
     }
-    log(`${t(settings.lang, "freeOk")} (${totalText})`);
     const again = decideFreeCart({
-      empty: detectEmptyCart(),
+      empty: false,
       totalText: collectTotalText(),
       itemPriceTexts: collectItemPriceTexts(),
-      cartText: pageText()
+      cartText: collectCartItemText()
     });
     if (again.action !== "checkout") {
-      pauseAuto(again.reason || "Warenkorb hat sich vor dem Kauf ge\xE4ndert");
+      pauseAuto(again.reason);
       return;
     }
-    tickRequiredLegalCheckbox();
-    const confirm = findConfirmButton();
-    if (confirm) {
-      session = { ...session, awaitingThankYou: true, consecutiveErrors: 0 };
+    log(`${t(settings.lang, "freeOk")} (${totalText})`);
+    tickConsentCheckboxes();
+    await wait(isTestHarness() ? 50 : 250);
+    const recheck = decideFreeCart({
+      empty: false,
+      totalText: collectTotalText(),
+      itemPriceTexts: collectItemPriceTexts(),
+      cartText: collectCartItemText()
+    });
+    if (recheck.action !== "checkout") {
+      pauseAuto(recheck.reason);
+      return;
+    }
+    const button = findPurchaseButton();
+    if (!button) {
+      log("Kaufschaltfl\xE4che noch nicht bereit");
+      return;
+    }
+    if (iframeClicked) return;
+    iframeClicked = true;
+    session = { ...loadSession(), purchaseClickedAt: Date.now(), consecutiveErrors: 0 };
+    saveSession(session);
+    if (!safeClick(button)) {
+      iframeClicked = false;
+      pauseAuto("Kaufschaltfl\xE4che ist gesperrt");
+      return;
+    }
+    log("Bestellen und bezahlen geklickt");
+    await wait(isTestHarness() ? 200 : 1500);
+    const blocker = detectVisibleBlocker();
+    if (blocker) pauseAuto(t(settings.lang, blocker));
+  }
+  function handleConfirmation() {
+    const orderNumber = readOrderNumber() || location.pathname.split("/").pop() || "";
+    session = loadSession();
+    if (orderNumber && !session.countedOrders.includes(orderNumber)) {
+      session = {
+        ...session,
+        purchases: session.purchases + 1,
+        lastOrderNumber: orderNumber,
+        countedOrders: [...session.countedOrders, orderNumber].slice(-50),
+        purchaseClickedAt: null,
+        consecutiveErrors: 0
+      };
       saveSession(session);
-      if (!safeClick(confirm)) {
-        pauseAuto("Best\xE4tigungsschaltfl\xE4che ist gesperrt");
+      log(`Gratis-Checkout abgeschlossen (${session.purchases}), Bestellung ${orderNumber}`);
+    }
+    const target = readRedirectUrl() || `https://store.playstation.com/${storeLocalePath()}${STORE_LATEST_PATH}`;
+    const delay = isTestHarness() ? 1600 : 2500;
+    window.setTimeout(() => {
+      if (!loadSettings().running) return;
+      if (isTestHarness()) {
+        location.assign("/de-de/pages/latest");
         return;
       }
-      log("Best\xE4tigung geklickt");
-      return;
-    }
-    const cont = findContinueCheckoutButton();
-    if (cont && safeClick(cont)) {
-      log("Weiter zur Kasse geklickt");
-      return;
-    }
-    session = { ...session, consecutiveErrors: session.consecutiveErrors + 1 };
-    saveSession(session);
-    log("Keine Checkout-Schaltfl\xE4che gefunden");
+      location.assign(target);
+    }, delay);
   }
-  function isCheckoutCartPage() {
-    if (isLocalMock()) return true;
-    if (location.hostname !== CHECKOUT_HOST) return false;
-    const path = location.pathname.toLowerCase();
-    return path === "/" || path.includes("/cart") || path.includes("buynow");
+  function wait(ms) {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
   function start() {
-    settings = { ...settings, running: true };
-    session = { ...session, pausedReason: null, consecutiveErrors: 0 };
+    settings = { ...loadSettings(), running: true };
+    session = { ...loadSession(), pausedReason: null, consecutiveErrors: 0, purchaseClickedAt: null };
     saveSettings(settings);
     saveSession(session);
+    iframeClicked = false;
     log(t(settings.lang, "running"));
-    schedule(isLocalMock() ? 200 : 500);
+    schedule(isTestHarness() ? 150 : 400);
   }
   function stop() {
-    settings = { ...settings, running: false };
-    session = { ...session, pausedReason: null };
+    settings = { ...loadSettings(), running: false };
+    session = { ...loadSession(), pausedReason: null, purchaseClickedAt: null };
     saveSettings(settings);
     saveSession(session);
     if (timer != null) window.clearTimeout(timer);
@@ -1193,35 +1176,40 @@
     log(t(settings.lang, "stopped"));
   }
   function boot() {
-    if (document.getElementById(PANEL_HOST) && isTopWindow()) {
+    if (!document.documentElement) {
+      document.addEventListener("DOMContentLoaded", () => boot(), { once: true });
+      return;
     }
     settings = loadSettings();
-    session = loadSession();
-    if (isTopWindow()) {
+    if (isTopWindow() && isStoreHost()) {
+      session = resetSessionIfNewStoreVisit();
+    } else {
+      session = loadSession();
+    }
+    if (isTopWindow() && (isStoreHost() || isCheckoutHost())) {
       shadow = ensurePanel({
         onStart: start,
         onStop: stop,
         onLang: () => {
-          settings = { ...settings, lang: settings.lang === "de" ? "en" : "de" };
+          settings = { ...loadSettings(), lang: loadSettings().lang === "de" ? "en" : "de" };
           saveSettings(settings);
           refreshPanel();
         },
         onInterval: (value) => {
-          settings = { ...settings, intervalSec: clampIntervalSec(value) };
+          settings = { ...loadSettings(), intervalSec: clampIntervalSec(value) };
           saveSettings(settings);
           refreshPanel();
         },
         onMaxPurchases: (value) => {
-          settings = { ...settings, maxPurchases: clampMaxPurchases(value) };
+          settings = { ...loadSettings(), maxPurchases: clampMaxPurchases(value) };
           saveSettings(settings);
           refreshPanel();
         }
       });
       refreshPanel();
+      watchSharedState(() => refreshPanel());
     }
-    if (settings.running) {
-      schedule(isLocalMock() ? 250 : 800);
-    }
+    if (settings.running) schedule(isTestHarness() ? 200 : 700);
   }
 
   // src/main.ts

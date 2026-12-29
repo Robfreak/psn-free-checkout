@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Bestellung | Kasse</title>
+  <link rel="stylesheet" href="/mock/cart.css">
+</head>
+<body>
+  <main data-testid="order-confirmation-screen">
+    <div data-testid="order-celebrate"></div>
+    <div data-testid="post-purchase-work-stream"></div>
+    <h1 data-qa="order-confirmation-greeting">Vielen Dank für die Bestellung, Lennart!</h1>
+    <p>Auftragsnummer: <span data-testid="order-number-value" id="order"></span></p>
+    <div data-testid="order-confirmation-buttons">
+      <button type="button" data-testid="download-button">Aus Bibliothek herunterladen</button>
+      <button type="button">Weiter einkaufen</button>
+    </div>
+  </main>
+  <script>
+    const parts = location.pathname.split("/");
+    document.getElementById("order").textContent = parts[parts.length - 1];
+  </script>
+</body>
+</html>

@@ -1,12 +1,5 @@
-import {
-  BLOCKER_TEXT,
-  BUTTON_TEXT,
-  DENY_CLICK_TEXT,
-  EMPTY_CART_TEXT,
-  SELECTORS,
-  THANK_YOU_TEXT,
-  TOTAL_LABELS,
-} from "./selectors";
+import { isCartButtonLabel, parseHeaderCartCount } from "./core/cart-count";
+import { DENY_CLICK_TEXT, PURCHASE_ARIA, SELECTORS } from "./selectors";
 
 export function visibleText(el: Element | null | undefined): string {
   if (!el) return "";
@@ -15,8 +8,9 @@ export function visibleText(el: Element | null | undefined): string {
 
 export function isVisible(el: Element | null | undefined): boolean {
   if (!el || !(el instanceof HTMLElement)) return false;
+  if (el.hidden) return false;
   const style = window.getComputedStyle(el);
-  if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+  if (style.display === "none" || style.visibility === "hidden" || Number(style.opacity) === 0) {
     return false;
   }
   const rect = el.getBoundingClientRect();
@@ -29,7 +23,7 @@ export function queryFirst(selectors: readonly string[], root: ParentNode = docu
       const found = root.querySelector(selector);
       if (found) return found;
     } catch {
-      /* invalid selector in user-edited config */
+      /* ignore invalid selector edits */
     }
   }
   return null;
@@ -57,176 +51,175 @@ function normalizeLabel(text: string): string {
   return text.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
-export function textMatches(text: string, labels: readonly string[]): boolean {
-  const hay = normalizeLabel(text);
-  return labels.some((label) => hay === label || hay.includes(label));
-}
-
 export function isDeniedClick(text: string): boolean {
   const hay = normalizeLabel(text);
   return DENY_CLICK_TEXT.some((label) => hay.includes(label));
 }
 
-export function pageText(): string {
-  return normalizeLabel(document.body?.innerText || document.body?.textContent || "");
-}
-
-export function detectEmptyCart(): boolean {
-  if (queryFirst(SELECTORS.emptyCart) && isVisible(queryFirst(SELECTORS.emptyCart))) {
-    return true;
+export function findHeaderCartButton(): HTMLElement | null {
+  const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement) || !isVisible(node)) continue;
+    const label = node.getAttribute("aria-label") || "";
+    if (isCartButtonLabel(label)) return node;
   }
-  const text = pageText();
-  return EMPTY_CART_TEXT.some((label) => text.includes(label));
-}
-
-export function detectThankYou(): boolean {
-  const path = location.pathname.toLowerCase();
-  if (path.includes("thankyou") || path.includes("order-confirmation")) return true;
-  const text = pageText();
-  return THANK_YOU_TEXT.some((label) => text.includes(label)) && !detectEmptyCart();
-}
-
-export type Blocker = "password" | "payment" | "captcha" | null;
-
-export function detectBlocker(): Blocker {
-  const passwordEl = queryFirst(SELECTORS.passwordForm);
-  if (passwordEl && (passwordEl instanceof HTMLInputElement || isVisible(passwordEl) || document.querySelector('input[type="password"]'))) {
-    const input = document.querySelector('input[type="password"]');
-    if ((input && isVisible(input)) || (passwordEl && isVisible(passwordEl))) return "password";
-  }
-
-  if (document.querySelector('iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha')) {
-    return "captcha";
-  }
-
-  const text = pageText();
-  if (BLOCKER_TEXT.captcha.some((label) => text.includes(label))) return "captcha";
-  if (BLOCKER_TEXT.password.some((label) => text.includes(label))) return "password";
-  if (BLOCKER_TEXT.payment.some((label) => text.includes(label))) return "payment";
   return null;
 }
 
-export function collectItemPriceTexts(): string[] {
-  const items = queryAll(SELECTORS.cartItem).filter((el) => isVisible(el) || el.textContent);
-  const prices: string[] = [];
+export function readHeaderCartCount(): number | null {
+  const button = findHeaderCartButton();
+  if (!button) return null;
+  return parseHeaderCartCount(button.getAttribute("aria-label") || "", visibleText(button));
+}
 
-  if (items.length) {
-    for (const item of items) {
-      const priceEl = queryFirst(SELECTORS.itemPrice, item);
-      const text = visibleText(priceEl);
-      if (text) prices.push(text);
-    }
-    if (prices.length) return prices;
+export function findCartIframe(): HTMLIFrameElement | null {
+  for (const el of queryAll(SELECTORS.cartIframe)) {
+    if (el instanceof HTMLIFrameElement && isVisible(el)) return el;
   }
+  return null;
+}
 
-  for (const el of queryAll(SELECTORS.itemPrice)) {
-    if (!isVisible(el) && !el.textContent) continue;
-    const text = visibleText(el);
-    if (text) prices.push(text);
+export function cartTiles(): Element[] {
+  return queryAll(SELECTORS.cartItem);
+}
+
+/** One current price per tile. Original/strikethrough prices are ignored. */
+export function collectItemPriceTexts(): string[] {
+  const prices: string[] = [];
+  for (const tile of cartTiles()) {
+    const finalPrice = queryFirst(SELECTORS.itemFinalPrice, tile);
+    const itemPrice = tile.querySelector('[data-testid="item-price"]');
+    const chosen = visibleText(finalPrice) || visibleText(itemPrice);
+    if (chosen) prices.push(chosen);
+    // If both nodes exist and disagree, keep the second text so a paid amount cannot hide.
+    const other = visibleText(itemPrice);
+    if (finalPrice && itemPrice && other && other !== chosen) prices.push(other);
   }
   return prices;
 }
 
+export function collectCartItemText(): string {
+  return cartTiles()
+    .map((tile) => visibleText(tile))
+    .join(" ");
+}
+
+/** Total comes only from payment-summary-total-line, never from the wallet line. */
 export function collectTotalText(): string | null {
-  for (const el of queryAll(SELECTORS.total)) {
-    const text = visibleText(el);
-    if (text && looksLikePriceOrFree(text)) return text;
+  const line = queryFirst(SELECTORS.totalLine);
+  if (!line) return null;
+  const value = queryFirst(SELECTORS.totalValue, line);
+  const text = visibleText(value);
+  return text || null;
+}
+
+export function cartReady(): boolean {
+  return cartTiles().length > 0 && collectTotalText() != null && collectItemPriceTexts().length > 0;
+}
+
+export function tickConsentCheckboxes(): number {
+  let ticked = 0;
+  const boxes = new Set<HTMLInputElement>();
+  for (const el of queryAll(SELECTORS.consentCheckbox)) {
+    if (el instanceof HTMLInputElement) boxes.add(el);
   }
+  document.querySelectorAll('label.verification-warning, label[for^="verification-"]').forEach((label) => {
+    const id = label.getAttribute("for");
+    const input = id ? document.getElementById(id) : label.querySelector("input[type='checkbox']");
+    if (input instanceof HTMLInputElement) boxes.add(input);
+  });
 
-  const candidates = Array.from(document.querySelectorAll("div, span, p, strong, td, dd, dt, li"));
-  for (const label of TOTAL_LABELS) {
-    for (const el of candidates) {
-      const text = visibleText(el);
-      if (!text || text.length > 80) continue;
-      const lower = text.toLowerCase();
-      if (!lower.includes(label)) continue;
-      const extracted = extractPriceFromLabeledText(text);
-      if (extracted) return extracted;
-      const sibling = el.nextElementSibling;
-      const siblingText = visibleText(sibling);
-      if (siblingText && looksLikePriceOrFree(siblingText)) return siblingText;
-    }
-  }
-  return null;
-}
-
-function looksLikePriceOrFree(text: string): boolean {
-  return /(\d|[€$£]|free|kostenlos|gratis|inbegriffen|enthalten|included)/i.test(text);
-}
-
-function extractPriceFromLabeledText(text: string): string | null {
-  const free = text.match(/\b(free|kostenlos|gratis|inbegriffen|enthalten|included)\b/i);
-  if (free) return free[1];
-  const amount = text.match(/-?\s*(?:€|\$|£)?\s*\d[\d\s.,]*\s*(?:€|\$|£|EUR|USD)?/i);
-  return amount ? amount[0].trim() : null;
-}
-
-function buttonLabel(el: Element): string {
-  const aria = el.getAttribute("aria-label") || "";
-  return normalizeLabel(`${visibleText(el)} ${aria}`);
-}
-
-export function findButtonByText(labels: readonly string[]): HTMLElement | null {
-  const nodes = Array.from(document.querySelectorAll("button, a, [role='button']"));
-  for (const node of nodes) {
-    if (!(node instanceof HTMLElement)) continue;
-    if (!isVisible(node) && node.offsetParent === null) continue;
-    const label = buttonLabel(node);
-    if (!label || isDeniedClick(label)) continue;
-    if (labels.some((want) => label === want || label.includes(want))) {
-      return node;
-    }
-  }
-  return null;
-}
-
-export function findConfirmButton(): HTMLElement | null {
-  for (const el of queryAll(SELECTORS.confirmButton)) {
-    if (!(el instanceof HTMLElement)) continue;
-    const label = buttonLabel(el);
-    if (isDeniedClick(label)) continue;
-    if (el instanceof HTMLButtonElement && el.disabled) continue;
-    return el;
-  }
-  return findButtonByText(BUTTON_TEXT.confirm);
-}
-
-export function findContinueCheckoutButton(): HTMLElement | null {
-  const bySelector = queryFirst(SELECTORS.continueCheckout);
-  if (bySelector instanceof HTMLElement && !isDeniedClick(buttonLabel(bySelector))) {
-    return bySelector;
-  }
-  return findButtonByText(BUTTON_TEXT.continueCheckout);
-}
-
-export function findCartOpener(): HTMLElement | null {
-  for (const el of queryAll(SELECTORS.cartOpen)) {
-    if (el instanceof HTMLElement && isVisible(el)) return el;
-  }
-  return findButtonByText(BUTTON_TEXT.viewCart);
-}
-
-const LEGAL_HINT =
-  /(sofortigen zugriff|immediate access|widerruf|cancellation|zugriff auf|request immediate)/i;
-
-export function tickRequiredLegalCheckbox(): boolean {
-  const boxes = queryAll(SELECTORS.legalCheckbox);
-  let ticked = false;
   for (const box of boxes) {
-    if (!(box instanceof HTMLInputElement) || box.type !== "checkbox" || box.checked) continue;
-    const wrap = box.closest("label, div, li, p") || box.parentElement;
-    const text = visibleText(wrap);
-    if (LEGAL_HINT.test(text)) {
-      box.click();
-      ticked = true;
-    }
+    if (box.type !== "checkbox" || box.checked || box.disabled) continue;
+    if (!isVisible(box) && !isVisible(box.closest("label") || box.parentElement)) continue;
+    box.click();
+    ticked += 1;
   }
   return ticked;
 }
 
+export function findPurchaseButton(): HTMLButtonElement | null {
+  const wrap = queryFirst(SELECTORS.confirmWrap);
+  const inner = wrap?.querySelector('button[type="button"], button');
+  const candidates: HTMLButtonElement[] = [];
+  if (inner instanceof HTMLButtonElement) candidates.push(inner);
+  document.querySelectorAll("button[aria-label]").forEach((button) => {
+    if (!(button instanceof HTMLButtonElement)) return;
+    const aria = normalizeLabel(button.getAttribute("aria-label") || "");
+    if (PURCHASE_ARIA.some((label) => aria === label || aria.includes(label))) {
+      candidates.push(button);
+    }
+  });
+
+  for (const button of candidates) {
+    const label = `${visibleText(button)} ${button.getAttribute("aria-label") || ""}`;
+    if (isDeniedClick(label)) continue;
+    if (button.disabled || button.getAttribute("aria-disabled") === "true") continue;
+    if (!isVisible(button)) continue;
+    return button;
+  }
+  return null;
+}
+
+export type Blocker = "password" | "payment" | "captcha" | null;
+
+/**
+ * Only visible controls count. Hidden templates and generic page text are ignored.
+ * Call this after the purchase click, not as a pre-check of the store page.
+ */
+export function detectVisibleBlocker(): Blocker {
+  const passwordInputs = Array.from(document.querySelectorAll('input[type="password"]'));
+  if (passwordInputs.some((el) => isVisible(el))) return "password";
+
+  const passwordNodes = Array.from(document.querySelectorAll('[data-testid*="password"]'));
+  if (passwordNodes.some((el) => isVisible(el))) return "password";
+
+  for (const selector of SELECTORS.paymentForm) {
+    try {
+      const nodes = Array.from(document.querySelectorAll(selector));
+      if (nodes.some((el) => isVisible(el))) return "payment";
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const captcha = document.querySelector(
+    'iframe[src*="recaptcha"], iframe[src*="hcaptcha"], .g-recaptcha, #captcha',
+  );
+  if (captcha && isVisible(captcha)) return "captcha";
+  return null;
+}
+
+export function isOrderConfirmationPage(): boolean {
+  if (/\/post-purchase\/order-confirmation\//i.test(location.pathname)) return true;
+  return queryAll(SELECTORS.confirmation).some((el) => isVisible(el) || visibleText(el));
+}
+
+export function readOrderNumber(): string | null {
+  const el = queryFirst(SELECTORS.orderNumber);
+  const text = visibleText(el);
+  return text || null;
+}
+
+export function readRedirectUrl(): string | null {
+  try {
+    const url = new URL(location.href);
+    const redirect = url.searchParams.get("redirectUrl");
+    if (redirect && /^https:\/\/store\.playstation\.com\//i.test(redirect)) return redirect;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function storeLocalePath(): string {
+  const match = location.pathname.match(/^\/([a-z]{2}-[a-z]{2})\b/i);
+  return match ? match[1].toLowerCase() : "de-de";
+}
+
 export function safeClick(el: HTMLElement | null): boolean {
   if (!el) return false;
-  const label = buttonLabel(el);
+  const label = `${visibleText(el)} ${el.getAttribute("aria-label") || ""}`;
   if (isDeniedClick(label)) return false;
   el.click();
   return true;

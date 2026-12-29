@@ -6,28 +6,19 @@ body {
   color: #f3f6fb;
 }
 header, main { max-width: 760px; margin: 0 auto; padding: 20px; }
-h1 { font-size: 28px; }
-.cart-item, .unified-cart-item-tile {
+.tile {
   display: flex;
   justify-content: space-between;
   gap: 16px;
   padding: 14px 0;
   border-bottom: 1px solid #2a3648;
 }
-.total-row {
-  display: flex;
-  justify-content: space-between;
-  margin: 18px 0;
-  font-weight: 700;
+.line { display: flex; justify-content: space-between; margin: 8px 0; }
+button { cursor: pointer; }
+#cart-frame {
+  width: 100%;
+  min-height: 520px;
+  border: 1px solid #2a3648;
+  background: #10151e;
 }
-button.confirm-purchase__button {
-  background: #2f6fed;
-  color: white;
-  border: 0;
-  border-radius: 8px;
-  padding: 12px 18px;
-  font-size: 16px;
-  cursor: pointer;
-}
-.note { color: #9db0c9; }
-#result { margin-top: 16px; font-weight: 700; }
+.hidden-template { display: none; }

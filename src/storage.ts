@@ -15,9 +15,10 @@ export const CART_ERROR_KEY = "psn-free-checkout-cart-error-v1";
 export const CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
 export const CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
 export const SESSION_MARK = "psn-free-checkout-session-mark";
-export const LOG_LIMIT = 80;
+export const LOG_LIMIT = 250;
 export const QUEUE_KEY = "psn-free-checkout-psfree-queue-v1";
 export const QUEUE_CHUNKS_KEY = "psn-free-checkout-psfree-chunks-v1";
+export const HANDOFF_CAPTURE_KEY = "psn-free-checkout-psfree-handoff-v1";
 
 export interface Settings {
   lang: Lang;
@@ -275,4 +276,12 @@ export function loadQueueChunksRaw(): unknown {
 
 export function saveQueueChunksRaw(value: unknown): void {
   writeShared(QUEUE_CHUNKS_KEY, value);
+}
+
+export function loadHandoffCaptureRaw(): unknown {
+  return readShared<unknown>(HANDOFF_CAPTURE_KEY, null);
+}
+
+export function saveHandoffCaptureRaw(value: unknown): void {
+  writeShared(HANDOFF_CAPTURE_KEY, value);
 }

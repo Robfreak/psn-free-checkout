@@ -15,14 +15,17 @@ import {
   type ItemOutcome,
   type QueueState,
 } from "./core/queue";
-import { addConfirmed, decideProductAction } from "./queue-dom";
+import { addConfirmed, decideProductAction, isProductNotFound } from "./queue-dom";
+import { tryRemoteAdd } from "./cart-api";
 import { findCartIframe, readHeaderCartCount, safeClick } from "./dom";
 import {
   loadQueueChunksRaw,
   loadQueueRaw,
+  saveHandoffCaptureRaw,
   saveQueueChunksRaw,
   saveQueueRaw,
 } from "./storage";
+import { loadHandoffCapture } from "./handoff-early";
 
 /**
  * psfree queue runner. Runs only in the top store window.
@@ -72,6 +75,22 @@ function waitMs(kind: "cta" | "result" | "checkout"): number {
   return test ? 8000 : 120_000;
 }
 
+const OPEN_COUNT_KEY = "psn-free-checkout-psfree-open-count";
+
+function openCount(productId: string): number {
+  const raw = readSession(OPEN_COUNT_KEY) || "";
+  const [id, count] = raw.split("|");
+  if (id !== productId) return 0;
+  const n = Number(count);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function bumpOpenCount(productId: string): number {
+  const next = openCount(productId) + 1;
+  writeSession(OPEN_COUNT_KEY, `${productId}|${next}`);
+  return next;
+}
+
 function go(url: string, productId?: string): void {
   navigating = true;
   if (productId) writeSession(NAV_KEY, productId);
@@ -83,9 +102,42 @@ function latestUrl(locale: string): string {
 }
 
 /** Read a handoff fragment, store the queue, and clear the fragment. */
+const CAPTURE_TTL_MS = 2 * 60 * 60 * 1000;
+
+function capturedHandoffHash(): { hash: string; source: string } | null {
+  const capture = loadHandoffCapture();
+  if (!capture) return null;
+  if (Date.now() - capture.at > CAPTURE_TTL_MS) return null;
+  if (capture.source === "psfree-page" && capture.payload) {
+    const payload = capture.payload.startsWith("#") ? capture.payload.slice(1) : capture.payload;
+    const hash = payload.startsWith("cc-psfree=") ? `#${payload}` : `#cc-psfree=${payload}`;
+    return { hash, source: "psfree-page" };
+  }
+  if (capture.hash && capture.hash.includes("cc-psfree=")) {
+    return { hash: capture.hash, source: capture.source };
+  }
+  return null;
+}
+
 export function consumeHandoffFragment(): boolean {
-  const parts = readHandoffFragments(location.hash);
+  let parts = readHandoffFragments(location.hash);
+  let source = "fragment";
+  if (!parts.length) {
+    const query = new URLSearchParams(location.search).get("cc-psfree");
+    if (query) {
+      parts = readHandoffFragments(`#cc-psfree=${query}`);
+      source = "query";
+    }
+  }
+  if (!parts.length) {
+    const captured = capturedHandoffHash();
+    if (captured) {
+      parts = readHandoffFragments(captured.hash);
+      source = captured.source;
+    }
+  }
   if (!parts.length) return false;
+  log(`handoff found via ${source} (${parts.length} part${parts.length === 1 ? "" : "s"}) at ${location.href}`);
   const rest = stripHandoffFragment(location.hash);
   try {
     history.replaceState(history.state, "", location.pathname + location.search + (rest ? `#${rest}` : ""));
@@ -111,7 +163,8 @@ export function consumeHandoffFragment(): boolean {
     const payload = parseHandoffPayload(base64UrlDecode(data));
     const queue = createQueue(payload);
     saveQueue(queue);
-    log(`queue received: ${queue.items.length} items (${payload.locale})`);
+    saveHandoffCaptureRaw(null);
+    log(`queue received via ${source}: ${queue.items.length} items (${payload.locale}), first ${queue.items[0]?.productId ?? "-"}`);
     if (host && !host.isRunning()) {
       // The queue drives navigation itself; checkout is enabled when a batch is ready.
     }
@@ -182,10 +235,16 @@ function onItemPage(queue: QueueState): boolean {
   // Some product URLs redirect to a concept page that no longer contains the product id.
   const nav = readSession(NAV_KEY);
   if (nav && nav.toUpperCase() === item.productId.toUpperCase() && /\/concept\//i.test(location.pathname)) return true;
+  // Logged-out avatar/theme pages redirect to /error and then drop the query string.
+  // Treat that error page as the item we just opened so the queue does not reload forever.
+  if (nav && nav.toUpperCase() === item.productId.toUpperCase() && /\/error\/?$/i.test(location.pathname)) return true;
+  const errorId = new URLSearchParams(location.search).get("productId");
+  if (errorId && errorId.toUpperCase() === item.productId.toUpperCase()) return true;
   return false;
 }
 
 async function finishItem(queue: QueueState, outcome: ItemOutcome, note: string): Promise<void> {
+  writeSession(OPEN_COUNT_KEY, "");
   const item = queue.items[queue.index];
   const count = readHeaderCartCount();
   const result = applyOutcome(queue, outcome, count);
@@ -228,6 +287,24 @@ async function beginCheckout(queue: QueueState): Promise<void> {
   }
 }
 
+
+function isErrorLanding(): boolean {
+  return /\/error\/?$/i.test(location.pathname) || isProductNotFound();
+}
+
+async function handleMissingStorePage(queue: QueueState): Promise<void> {
+  const item = queue.items[queue.index];
+  if (!item) return;
+  log(`item ${queue.index + 1}/${queue.items.length} ${item.productId}: no store page at ${location.href}`);
+  const remote = await tryRemoteAdd(queue.locale, item.productId);
+  log(`item ${queue.index + 1}/${queue.items.length} remote add: ${remote.reason}`);
+  if (remote.ok) {
+    await finishItem(queue, remote.outcome, remote.reason);
+    return;
+  }
+  await finishItem(queue, "skipped", remote.reason.startsWith("no store page") ? remote.reason : `no store page; ${remote.reason}`);
+}
+
 async function processItemPage(queue: QueueState): Promise<void> {
   const item = queue.items[queue.index];
   if (!item) return;
@@ -259,7 +336,15 @@ async function processItemPage(queue: QueueState): Promise<void> {
     return;
   }
 
+  if (isErrorLanding()) {
+    await handleMissingStorePage(queue);
+    return;
+  }
   const decision = decideProductAction();
+  if (decision.action === "skip" && decision.reason === "product page not found") {
+    await handleMissingStorePage(queue);
+    return;
+  }
   if (decision.action === "wait") {
     if (Date.now() - pageSeenAt > waitMs("cta")) {
       await finishItem(queue, "skipped", `timeout: ${decision.reason}`);
@@ -397,8 +482,16 @@ export async function queueTick(): Promise<void> {
     const url = currentItemUrl(queue);
     if (url && !findCartIframe()) {
       const item = queue.items[queue.index];
-      log(`opening item ${queue.index + 1}/${queue.items.length}: ${item.productId}`);
+      const opens = bumpOpenCount(item.productId);
+      if (opens > 2) {
+        log(`item ${queue.index + 1}/${queue.items.length} ${item.productId}: opened ${opens} times, skipping to avoid a loop`);
+        await finishItem(queue, "skipped", "no store page; loop guard");
+        return;
+      }
+      log(`opening item ${queue.index + 1}/${queue.items.length}: ${item.productId} -> ${url} (now ${location.href}, open ${opens})`);
       go(url, item.productId);
+    } else if (url && findCartIframe()) {
+      log(`waiting to open item ${queue.index + 1}/${queue.items.length}: cart overlay is open at ${location.href}`);
     }
   } finally {
     busy = false;

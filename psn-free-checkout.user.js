@@ -2,11 +2,12 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.5.0
+// @version      1.5.1
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
 // @match        https://store.playstation.com/*
+// @match        https://psfree.consolecheat.com/*
 // @match        https://checkout.playstation.com/*
 // @match        https://*.playstation.com/*
 // @match        https://playstation.com/*
@@ -23,13 +24,555 @@
 // @grant        GM_cookie
 // @grant        GM.cookie
 // @grant        GM_setClipboard
-// @run-at       document-idle
+// @run-at       document-start
 // @connect      none
 // @downloadURL  https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
 // @updateURL    https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
 // ==/UserScript==
 "use strict";
 (() => {
+  // src/core/timing.ts
+  var MIN_INTERVAL_SEC = 15;
+  var DEFAULT_INTERVAL_SEC = 20;
+  var MAX_INTERVAL_SEC = 300;
+  var DEFAULT_MAX_PURCHASES = 1500;
+  var BACKOFF_CAP_MS = 5 * 60 * 1e3;
+  function clampIntervalSec(value) {
+    if (!Number.isFinite(value)) return DEFAULT_INTERVAL_SEC;
+    return Math.min(MAX_INTERVAL_SEC, Math.max(MIN_INTERVAL_SEC, Math.round(value)));
+  }
+  function clampMaxPurchases(value) {
+    if (!Number.isFinite(value)) return DEFAULT_MAX_PURCHASES;
+    return Math.min(1500, Math.max(1, Math.round(value)));
+  }
+  function jitteredDelayMs(intervalSec, rng = Math.random) {
+    const base = clampIntervalSec(intervalSec);
+    const minSec = Math.max(MIN_INTERVAL_SEC, base - 3);
+    const maxSec = base + 5;
+    const unit = Math.min(1, Math.max(0, rng()));
+    const seconds = minSec + unit * (maxSec - minSec);
+    return Math.round(seconds * 1e3);
+  }
+  function backoffDelayMs(baseMs, consecutiveErrors, capMs = BACKOFF_CAP_MS) {
+    const base = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : MIN_INTERVAL_SEC * 1e3;
+    const errors = Number.isFinite(consecutiveErrors) ? Math.max(0, Math.floor(consecutiveErrors)) : 0;
+    if (errors === 0) return Math.round(base);
+    const factor = Math.pow(2, Math.min(errors, 8));
+    return Math.min(capMs, Math.round(base * factor));
+  }
+  function nextWaitMs(intervalSec, consecutiveErrors, rng = Math.random) {
+    const jittered = jitteredDelayMs(intervalSec, rng);
+    if (consecutiveErrors <= 0) return jittered;
+    return backoffDelayMs(jittered, consecutiveErrors);
+  }
+
+  // src/core/cart-error.ts
+  var ERROR_RELOAD_KEY = "psn-free-checkout-error-reload";
+  var ERROR_RELOAD_COOLDOWN_MS = 15e3;
+  var CART_ERROR_PHRASES = [
+    // de
+    "etwas ist schiefgelaufen",
+    "etwas ist schief gelaufen",
+    "etwas ging schief",
+    "ein fehler ist aufgetreten",
+    "ein fehler aufgetreten",
+    "ein unerwarteter fehler aufgetreten",
+    "ein unerwarteter fehler ist aufgetreten",
+    "fehler ist aufgetreten",
+    "es gab ein problem",
+    // en
+    "something went wrong",
+    "something has gone wrong",
+    "an error occurred",
+    "an error has occurred",
+    "an unexpected error occurred",
+    "an unexpected error has occurred",
+    "an error was encountered",
+    "there was an error",
+    "there was a problem",
+    "we encountered an error",
+    "we're having trouble",
+    "couldn't load your cart",
+    // fr
+    "un probl\xE8me est survenu",
+    "une erreur s'est produite",
+    "une erreur est survenue",
+    "un probl\xE8me s'est produit",
+    "quelque chose s'est mal pass\xE9",
+    "une erreur inattendue s'est produite",
+    // es
+    "algo sali\xF3 mal",
+    "algo ha salido mal",
+    "se ha producido un error",
+    "se produjo un error",
+    "ha ocurrido un error",
+    "ocurri\xF3 un error",
+    "se ha producido un problema",
+    "ocurri\xF3 un problema",
+    // it
+    "si \xE8 verificato un errore",
+    "qualcosa \xE8 andato storto",
+    "qualcosa \xE8 andata storta",
+    "si \xE8 verificato un problema",
+    "\xE8 avvenuto un errore",
+    // pt
+    "algo deu errado",
+    "ocorreu um erro",
+    "algo correu mal",
+    "ocorreu um problema",
+    "aconteceu um erro",
+    "algo n\xE3o correu bem",
+    // nl
+    "er is iets misgegaan",
+    "er ging iets mis",
+    "er is een fout opgetreden",
+    "er is een probleem opgetreden",
+    // pl
+    "co\u015B posz\u0142o nie tak",
+    "wyst\u0105pi\u0142 b\u0142\u0105d",
+    "wyst\u0105pi\u0142 problem",
+    "wyst\u0105pi\u0142 nieoczekiwany b\u0142\u0105d",
+    // ru / uk
+    "\u0447\u0442\u043E-\u0442\u043E \u043F\u043E\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
+    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043D\u0435\u043F\u0440\u0435\u0434\u0432\u0438\u0434\u0435\u043D\u043D\u0430\u044F \u043E\u0448\u0438\u0431\u043A\u0430",
+    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043F\u0440\u043E\u0431\u043B\u0435\u043C\u0430",
+    "\u0449\u043E\u0441\u044C \u043F\u0456\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
+    "\u0441\u0442\u0430\u043B\u0430\u0441\u044F \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
+    "\u0432\u0438\u043D\u0438\u043A\u043B\u0430 \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
+    // ja
+    "\u554F\u984C\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
+    "\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
+    "\u554F\u984C\u304C\u751F\u3058\u307E\u3057\u305F",
+    "\u30A8\u30E9\u30FC\u304C\u8D77\u3053\u308A\u307E\u3057\u305F",
+    // zh
+    "\u51FA\u4E86\u70B9\u95EE\u9898",
+    "\u51FA\u4E86\u9EDE\u554F\u984C",
+    "\u51FA\u4E86\u95EE\u9898",
+    "\u51FA\u4E86\u554F\u984C",
+    "\u51FA\u9519\u4E86",
+    "\u51FA\u932F\u4E86",
+    "\u53D1\u751F\u9519\u8BEF",
+    "\u767C\u751F\u932F\u8AA4",
+    "\u53D1\u751F\u4E86\u9519\u8BEF",
+    "\u767C\u751F\u4E86\u932F\u8AA4",
+    "\u51FA\u73B0\u9519\u8BEF",
+    "\u51FA\u73FE\u932F\u8AA4",
+    "\u51FA\u73B0\u95EE\u9898",
+    "\u51FA\u73FE\u554F\u984C",
+    "\u51FA\u73B0\u4E86\u95EE\u9898",
+    "\u51FA\u73FE\u4E86\u554F\u984C",
+    "\u51FA\u73B0\u4E86\u9519\u8BEF",
+    "\u51FA\u73FE\u4E86\u932F\u8AA4",
+    "\u53D1\u751F\u4E86\u4E00\u4E2A\u9519\u8BEF",
+    "\u767C\u751F\u4E86\u4E00\u500B\u932F\u8AA4",
+    "\u53D1\u751F\u95EE\u9898",
+    "\u767C\u751F\u554F\u984C",
+    // ko
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
+    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD",
+    "\uC624\uB958\uAC00 \uBC1C\uC0DD",
+    // tr
+    "bir \u015Feyler ters gitti",
+    "bir hata olu\u015Ftu",
+    "bir sorun olu\u015Ftu",
+    "bir hata meydana geldi",
+    // cs / sk / hu
+    "n\u011Bco se pokazilo",
+    "do\u0161lo k chyb\u011B",
+    "vyskytla se chyba",
+    "nie\u010Do sa pokazilo",
+    "vyskytla sa chyba",
+    "do\u0161lo k chybe",
+    "valami hiba t\xF6rt\xE9nt",
+    "valami elromlott",
+    "hiba t\xF6rt\xE9nt",
+    "probl\xE9ma mer\xFClt fel",
+    // nordic
+    "n\xE5got gick fel",
+    "n\xE5got har g\xE5tt fel",
+    "ett fel uppstod",
+    "ett fel har uppst\xE5tt",
+    "noget gik galt",
+    "der opstod en fejl",
+    "der er opst\xE5et en fejl",
+    "noe gikk galt",
+    "det oppstod en feil",
+    "en feil oppstod",
+    "jokin meni pieleen",
+    "tapahtui virhe",
+    "virhe tapahtui",
+    // el / ar / he / th / vi
+    "\u03BA\u03AC\u03C4\u03B9 \u03C0\u03AE\u03B3\u03B5 \u03C3\u03C4\u03C1\u03B1\u03B2\u03AC",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03C1\u03BF\u03AD\u03BA\u03C5\u03C8\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03BA\u03AC\u03C0\u03BF\u03B9\u03BF \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
+    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C0\u03C1\u03CC\u03B2\u03BB\u03B7\u03BC\u03B1",
+    "\u062D\u062F\u062B \u062E\u0637\u0623",
+    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B \u062E\u0637\u0623 \u0645\u0627",
+    "\u0648\u0627\u062C\u0647\u0646\u0627 \u0645\u0634\u0643\u0644\u0629",
+    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629 \u0645\u0627",
+    "\u05DE\u05E9\u05D4\u05D5 \u05D4\u05E9\u05EA\u05D1\u05E9",
+    "\u05D0\u05D9\u05E8\u05E2\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
+    "\u05D4\u05EA\u05E8\u05D7\u05E9\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
+    "\u0E40\u0E01\u0E34\u0E14\u0E02\u0E49\u0E2D\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
+    "\u0E21\u0E35\u0E1A\u0E32\u0E07\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
+    "\u0E40\u0E01\u0E34\u0E14\u0E1B\u0E31\u0E0D\u0E2B\u0E32",
+    "\u0111\xE3 x\u1EA3y ra l\u1ED7i",
+    "c\xF3 l\u1ED7i x\u1EA3y ra",
+    "\u0111\xE3 c\xF3 l\u1ED7i x\u1EA3y ra",
+    // other
+    "ceva nu a func\u021Bionat",
+    "a ap\u0103rut o eroare",
+    "s-a produs o eroare",
+    "ceva a mers gre\u0219it",
+    "terjadi kesalahan",
+    "ada yang salah",
+    "terjadi masalah",
+    "\u043D\u0435\u0449\u043E \u0441\u0435 \u043E\u0431\u044A\u0440\u043A\u0430",
+    "\u0432\u044A\u0437\u043D\u0438\u043A\u043D\u0430 \u0433\u0440\u0435\u0448\u043A\u0430",
+    "ne\u0161to je po\u0161lo po zlu",
+    "do\u0161lo je do pogre\u0161ke"
+  ];
+  function normalizeErrorText(text) {
+    return text.normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[’‘ʼ]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  var NORMALIZED = CART_ERROR_PHRASES.map(normalizeErrorText);
+  function matchCartErrorText(text) {
+    if (!text) return null;
+    const normalized = normalizeErrorText(text);
+    return NORMALIZED.find((phrase) => normalized.includes(phrase)) ?? null;
+  }
+  function isCartErrorIdentifier(id) {
+    if (!id) return false;
+    const split = id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
+    if (!split.replace(/terror/g, "").includes("error")) return false;
+    if (/(coupon|voucher|promo|redeem|wallet|no-error|noerror|without-error)/.test(split)) return false;
+    return true;
+  }
+  function isCheckoutErrorPath(pathname) {
+    return /(?:^|\/)(?:error|errors|error-page)(?:\/|$|\.html?$)/i.test(pathname);
+  }
+  function parseCartErrorSignal(value) {
+    if (!value || typeof value !== "object") return null;
+    const v = value;
+    if (v.action !== "cart error -> reload" || typeof v.id !== "string" || typeof v.at !== "number" || !Number.isFinite(v.at) || typeof v.text !== "string") return null;
+    return {
+      id: v.id,
+      at: v.at,
+      action: v.action,
+      text: v.text,
+      sessionId: typeof v.sessionId === "string" ? v.sessionId : "",
+      ...typeof v.frameStartedAt === "number" ? { frameStartedAt: v.frameStartedAt } : {}
+    };
+  }
+  function errorReloadWaitMs(last, now) {
+    if (last == null || !Number.isFinite(last) || last <= 0) return 0;
+    const age = now - last;
+    if (age >= ERROR_RELOAD_COOLDOWN_MS) return 0;
+    return Math.min(ERROR_RELOAD_COOLDOWN_MS, ERROR_RELOAD_COOLDOWN_MS - age);
+  }
+  function isStoreCartPath(pathname) {
+    return /^(?:\/[a-z]{2}-[a-z]{2})?\/(?:pages\/)?cart\/?$/i.test(pathname);
+  }
+
+  // src/storage.ts
+  var STORAGE_KEY = "psn-free-checkout-v1";
+  var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
+  var LOG_KEY = "psn-free-checkout-log-v1";
+  var HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
+  var CART_ERROR_KEY = "psn-free-checkout-cart-error-v1";
+  var CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
+  var CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
+  var SESSION_MARK = "psn-free-checkout-session-mark";
+  var LOG_LIMIT = 250;
+  var QUEUE_KEY = "psn-free-checkout-psfree-queue-v1";
+  var QUEUE_CHUNKS_KEY = "psn-free-checkout-psfree-chunks-v1";
+  var HANDOFF_CAPTURE_KEY = "psn-free-checkout-psfree-handoff-v1";
+  function emptySession(sessionId = "") {
+    return {
+      sessionId,
+      purchases: 0,
+      pausedReason: null,
+      lastTotal: null,
+      lastOrderNumber: null,
+      countedOrders: [],
+      log: [],
+      consecutiveErrors: 0,
+      purchaseClickedAt: null
+    };
+  }
+  function readLocal(key, fallback) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return fallback;
+      return JSON.parse(raw);
+    } catch {
+      return fallback;
+    }
+  }
+  function writeLocal(key, value) {
+    try {
+      localStorage.setItem(key, JSON.stringify(value));
+    } catch {
+    }
+  }
+  function readShared(key, fallback) {
+    try {
+      if (typeof GM_getValue === "function") {
+        const value = GM_getValue(key, fallback);
+        return value == null ? fallback : value;
+      }
+    } catch {
+    }
+    return readLocal(key, fallback);
+  }
+  function writeShared(key, value) {
+    try {
+      if (typeof GM_setValue === "function") GM_setValue(key, value);
+    } catch {
+    }
+    writeLocal(key, value);
+  }
+  function loadSettings() {
+    return normalizeSettings(readShared(STORAGE_KEY, {}));
+  }
+  function saveSettings(settings2) {
+    writeShared(STORAGE_KEY, normalizeSettings(settings2));
+  }
+  function normalizeSettings(input) {
+    const src = input ?? {};
+    return {
+      lang: src.lang === "en" ? "en" : "de",
+      intervalSec: clampIntervalSec(Number(src.intervalSec ?? DEFAULT_INTERVAL_SEC)),
+      maxPurchases: clampMaxPurchases(
+        Number(
+          // Old default was 50; bump saved installs to the new default of 1500.
+          Number(src.maxPurchases) === 50 ? DEFAULT_MAX_PURCHASES : src.maxPurchases ?? DEFAULT_MAX_PURCHASES
+        )
+      ),
+      running: src.running === true,
+      notifications: src.notifications !== false
+    };
+  }
+  function loadSession() {
+    const stored = readShared(RUNTIME_KEY, emptySession());
+    return {
+      ...emptySession(stored.sessionId || ""),
+      ...stored,
+      purchases: Number(stored.purchases) || 0,
+      countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
+      log: loadLog(),
+      consecutiveErrors: Number(stored.consecutiveErrors) || 0,
+      purchaseClickedAt: stored.purchaseClickedAt ?? null
+    };
+  }
+  function saveSession(session2) {
+    const { log: _log, ...rest } = session2;
+    writeShared(RUNTIME_KEY, rest);
+  }
+  function loadLog() {
+    const stored = readShared(LOG_KEY, []);
+    return Array.isArray(stored) ? stored.filter((line) => typeof line === "string").slice(-LOG_LIMIT) : [];
+  }
+  function appendLog(message) {
+    const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString();
+    const entry = `${stamp} ${message}`;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const next = [...loadLog(), entry].slice(-LOG_LIMIT);
+      writeShared(LOG_KEY, next);
+      const verify = loadLog();
+      if (verify.includes(entry)) return verify;
+    }
+    return loadLog();
+  }
+  function clearLog() {
+    writeShared(LOG_KEY, []);
+  }
+  function pushLog(session2, message) {
+    return { ...session2, log: appendLog(message) };
+  }
+  function writeIframeHeartbeat(href) {
+    writeShared(HEARTBEAT_KEY, { at: Date.now(), href });
+  }
+  function loadIframeHeartbeat() {
+    const stored = readShared(HEARTBEAT_KEY, null);
+    if (!stored || typeof stored.at !== "number") return null;
+    return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
+  }
+  function loadCartError() {
+    return parseCartErrorSignal(readShared(CART_ERROR_KEY, null));
+  }
+  function saveCartError(signal) {
+    writeShared(CART_ERROR_KEY, signal);
+  }
+  function loadLastCartErrorReload() {
+    const value = readShared(CART_ERROR_RELOAD_KEY, null);
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  }
+  function saveLastCartErrorReload(at) {
+    writeShared(CART_ERROR_RELOAD_KEY, at);
+  }
+  function markCartOpened(at = Date.now()) {
+    const current = loadCartOpenedAt();
+    if (current != null) return current;
+    writeShared(CART_OPENED_KEY, at);
+    return at;
+  }
+  function loadCartOpenedAt() {
+    const stored = readShared(CART_OPENED_KEY, null);
+    return typeof stored === "number" ? stored : null;
+  }
+  function clearCartOpened() {
+    writeShared(CART_OPENED_KEY, null);
+  }
+  function resetSessionIfNewStoreVisit() {
+    let mark = "";
+    try {
+      mark = sessionStorage.getItem(SESSION_MARK) || "";
+    } catch {
+      mark = "";
+    }
+    const current = loadSession();
+    if (mark && current.sessionId === mark) return current;
+    const sessionId = mark || `${Date.now()}`;
+    try {
+      sessionStorage.setItem(SESSION_MARK, sessionId);
+    } catch {
+    }
+    const fresh = emptySession(sessionId);
+    saveSession(fresh);
+    clearLog();
+    clearCartOpened();
+    return fresh;
+  }
+  function watchSharedState(onChange) {
+    try {
+      if (typeof GM_addValueChangeListener === "function") {
+        for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY, CART_ERROR_KEY]) {
+          GM_addValueChangeListener(key, () => onChange());
+        }
+      }
+    } catch {
+    }
+    window.setInterval(onChange, 1e3);
+  }
+  function loadQueueRaw() {
+    return readShared(QUEUE_KEY, null);
+  }
+  function saveQueueRaw(value) {
+    writeShared(QUEUE_KEY, value);
+  }
+  function loadQueueChunksRaw() {
+    return readShared(QUEUE_CHUNKS_KEY, null);
+  }
+  function saveQueueChunksRaw(value) {
+    writeShared(QUEUE_CHUNKS_KEY, value);
+  }
+  function loadHandoffCaptureRaw() {
+    return readShared(HANDOFF_CAPTURE_KEY, null);
+  }
+  function saveHandoffCaptureRaw(value) {
+    writeShared(HANDOFF_CAPTURE_KEY, value);
+  }
+
+  // src/handoff-early.ts
+  var HANDOFF_EVENT = "cc-psfree-handoff";
+  var HANDOFF_ATTR = "data-cc-psfree";
+  var PSFREE_HOSTS = /* @__PURE__ */ new Set(["psfree.consolecheat.com"]);
+  function looksLikeHandoff(value) {
+    return value.includes("cc-psfree=");
+  }
+  function captureHandoffEarly() {
+    try {
+      const host2 = location.hostname;
+      if (PSFREE_HOSTS.has(host2)) {
+        installPsfreeCapture();
+        return;
+      }
+      if (host2 !== "store.playstation.com") return;
+      const hash = location.hash || "";
+      const search = location.search || "";
+      if (looksLikeHandoff(hash)) {
+        saveHandoffCaptureRaw({
+          hash,
+          search,
+          href: location.href,
+          at: Date.now(),
+          source: "fragment"
+        });
+        return;
+      }
+      const params = new URLSearchParams(search);
+      const query = params.get("cc-psfree");
+      if (query) {
+        saveHandoffCaptureRaw({
+          hash: `#cc-psfree=${query}`,
+          search,
+          href: location.href,
+          at: Date.now(),
+          source: "query"
+        });
+      }
+    } catch {
+    }
+  }
+  function installPsfreeCapture() {
+    const save = (payload, source) => {
+      if (!payload || typeof payload !== "string") return;
+      saveHandoffCaptureRaw({
+        hash: "",
+        search: "",
+        href: location.href,
+        at: Date.now(),
+        source,
+        payload
+      });
+    };
+    const readAttr = () => {
+      const value = document.documentElement?.getAttribute(HANDOFF_ATTR);
+      if (value) save(value, "psfree-page");
+    };
+    window.addEventListener(HANDOFF_EVENT, (event) => {
+      const detail = event.detail;
+      if (typeof detail === "string" && detail) save(detail, "psfree-page");
+      else readAttr();
+    });
+    document.addEventListener(HANDOFF_EVENT, (event) => {
+      const detail = event.detail;
+      if (typeof detail === "string" && detail) save(detail, "psfree-page");
+      else readAttr();
+    });
+    const startObserver = () => {
+      if (!document.documentElement) return;
+      readAttr();
+      const observer = new MutationObserver(() => readAttr());
+      observer.observe(document.documentElement, { attributes: true, attributeFilter: [HANDOFF_ATTR] });
+    };
+    if (document.documentElement) startObserver();
+    else document.addEventListener("DOMContentLoaded", startObserver, { once: true });
+  }
+  function loadHandoffCapture() {
+    const raw = loadHandoffCaptureRaw();
+    if (!raw || typeof raw !== "object") return null;
+    const value = raw;
+    if (typeof value.at !== "number") return null;
+    return {
+      hash: typeof value.hash === "string" ? value.hash : "",
+      search: typeof value.search === "string" ? value.search : "",
+      href: typeof value.href === "string" ? value.href : "",
+      at: value.at,
+      source: value.source === "query" || value.source === "psfree-page" ? value.source : "fragment",
+      payload: typeof value.payload === "string" ? value.payload : void 0
+    };
+  }
+
   // src/core/cart-count.ts
   var CART_WORDS = /(einkaufswagen|warenkorb|shopping cart|\bcart\b|panier|carrito|cesta|carrello|carrinho|koszyk|корзин|кошик|カート|購物車|购物车|장바구니|sepet|košík|košíku|kosár|kosar|kosarában|winkelwagen|winkelmand|kundvagn|varukorg|handlekurv|indkøbskurv|\bkurv\b|ostoskori|καλάθι|سلة|العربة|ตะกร้า|giỏ hàng|coș|количка|košarica|korpa|סל)/i;
   function asciiDigits(text) {
@@ -667,222 +1210,6 @@
     return `buttons(${out.length}): ${out.slice(0, 30).join(" ; ")}`;
   }
 
-  // src/core/cart-error.ts
-  var ERROR_RELOAD_KEY = "psn-free-checkout-error-reload";
-  var ERROR_RELOAD_COOLDOWN_MS = 15e3;
-  var CART_ERROR_PHRASES = [
-    // de
-    "etwas ist schiefgelaufen",
-    "etwas ist schief gelaufen",
-    "etwas ging schief",
-    "ein fehler ist aufgetreten",
-    "ein fehler aufgetreten",
-    "ein unerwarteter fehler aufgetreten",
-    "ein unerwarteter fehler ist aufgetreten",
-    "fehler ist aufgetreten",
-    "es gab ein problem",
-    // en
-    "something went wrong",
-    "something has gone wrong",
-    "an error occurred",
-    "an error has occurred",
-    "an unexpected error occurred",
-    "an unexpected error has occurred",
-    "an error was encountered",
-    "there was an error",
-    "there was a problem",
-    "we encountered an error",
-    "we're having trouble",
-    "couldn't load your cart",
-    // fr
-    "un probl\xE8me est survenu",
-    "une erreur s'est produite",
-    "une erreur est survenue",
-    "un probl\xE8me s'est produit",
-    "quelque chose s'est mal pass\xE9",
-    "une erreur inattendue s'est produite",
-    // es
-    "algo sali\xF3 mal",
-    "algo ha salido mal",
-    "se ha producido un error",
-    "se produjo un error",
-    "ha ocurrido un error",
-    "ocurri\xF3 un error",
-    "se ha producido un problema",
-    "ocurri\xF3 un problema",
-    // it
-    "si \xE8 verificato un errore",
-    "qualcosa \xE8 andato storto",
-    "qualcosa \xE8 andata storta",
-    "si \xE8 verificato un problema",
-    "\xE8 avvenuto un errore",
-    // pt
-    "algo deu errado",
-    "ocorreu um erro",
-    "algo correu mal",
-    "ocorreu um problema",
-    "aconteceu um erro",
-    "algo n\xE3o correu bem",
-    // nl
-    "er is iets misgegaan",
-    "er ging iets mis",
-    "er is een fout opgetreden",
-    "er is een probleem opgetreden",
-    // pl
-    "co\u015B posz\u0142o nie tak",
-    "wyst\u0105pi\u0142 b\u0142\u0105d",
-    "wyst\u0105pi\u0142 problem",
-    "wyst\u0105pi\u0142 nieoczekiwany b\u0142\u0105d",
-    // ru / uk
-    "\u0447\u0442\u043E-\u0442\u043E \u043F\u043E\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
-    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
-    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043E\u0448\u0438\u0431\u043A\u0430",
-    "\u043F\u0440\u043E\u0438\u0437\u043E\u0448\u043B\u0430 \u043D\u0435\u043F\u0440\u0435\u0434\u0432\u0438\u0434\u0435\u043D\u043D\u0430\u044F \u043E\u0448\u0438\u0431\u043A\u0430",
-    "\u0432\u043E\u0437\u043D\u0438\u043A\u043B\u0430 \u043F\u0440\u043E\u0431\u043B\u0435\u043C\u0430",
-    "\u0449\u043E\u0441\u044C \u043F\u0456\u0448\u043B\u043E \u043D\u0435 \u0442\u0430\u043A",
-    "\u0441\u0442\u0430\u043B\u0430\u0441\u044F \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
-    "\u0432\u0438\u043D\u0438\u043A\u043B\u0430 \u043F\u043E\u043C\u0438\u043B\u043A\u0430",
-    // ja
-    "\u554F\u984C\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
-    "\u30A8\u30E9\u30FC\u304C\u767A\u751F\u3057\u307E\u3057\u305F",
-    "\u554F\u984C\u304C\u751F\u3058\u307E\u3057\u305F",
-    "\u30A8\u30E9\u30FC\u304C\u8D77\u3053\u308A\u307E\u3057\u305F",
-    // zh
-    "\u51FA\u4E86\u70B9\u95EE\u9898",
-    "\u51FA\u4E86\u9EDE\u554F\u984C",
-    "\u51FA\u4E86\u95EE\u9898",
-    "\u51FA\u4E86\u554F\u984C",
-    "\u51FA\u9519\u4E86",
-    "\u51FA\u932F\u4E86",
-    "\u53D1\u751F\u9519\u8BEF",
-    "\u767C\u751F\u932F\u8AA4",
-    "\u53D1\u751F\u4E86\u9519\u8BEF",
-    "\u767C\u751F\u4E86\u932F\u8AA4",
-    "\u51FA\u73B0\u9519\u8BEF",
-    "\u51FA\u73FE\u932F\u8AA4",
-    "\u51FA\u73B0\u95EE\u9898",
-    "\u51FA\u73FE\u554F\u984C",
-    "\u51FA\u73B0\u4E86\u95EE\u9898",
-    "\u51FA\u73FE\u4E86\u554F\u984C",
-    "\u51FA\u73B0\u4E86\u9519\u8BEF",
-    "\u51FA\u73FE\u4E86\u932F\u8AA4",
-    "\u53D1\u751F\u4E86\u4E00\u4E2A\u9519\u8BEF",
-    "\u767C\u751F\u4E86\u4E00\u500B\u932F\u8AA4",
-    "\u53D1\u751F\u95EE\u9898",
-    "\u767C\u751F\u554F\u984C",
-    // ko
-    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
-    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD588\uC2B5\uB2C8\uB2E4",
-    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
-    "\uC624\uB958\uAC00 \uBC1C\uC0DD\uD558\uC600\uC2B5\uB2C8\uB2E4",
-    "\uBB38\uC81C\uAC00 \uBC1C\uC0DD",
-    "\uC624\uB958\uAC00 \uBC1C\uC0DD",
-    // tr
-    "bir \u015Feyler ters gitti",
-    "bir hata olu\u015Ftu",
-    "bir sorun olu\u015Ftu",
-    "bir hata meydana geldi",
-    // cs / sk / hu
-    "n\u011Bco se pokazilo",
-    "do\u0161lo k chyb\u011B",
-    "vyskytla se chyba",
-    "nie\u010Do sa pokazilo",
-    "vyskytla sa chyba",
-    "do\u0161lo k chybe",
-    "valami hiba t\xF6rt\xE9nt",
-    "valami elromlott",
-    "hiba t\xF6rt\xE9nt",
-    "probl\xE9ma mer\xFClt fel",
-    // nordic
-    "n\xE5got gick fel",
-    "n\xE5got har g\xE5tt fel",
-    "ett fel uppstod",
-    "ett fel har uppst\xE5tt",
-    "noget gik galt",
-    "der opstod en fejl",
-    "der er opst\xE5et en fejl",
-    "noe gikk galt",
-    "det oppstod en feil",
-    "en feil oppstod",
-    "jokin meni pieleen",
-    "tapahtui virhe",
-    "virhe tapahtui",
-    // el / ar / he / th / vi
-    "\u03BA\u03AC\u03C4\u03B9 \u03C0\u03AE\u03B3\u03B5 \u03C3\u03C4\u03C1\u03B1\u03B2\u03AC",
-    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
-    "\u03C0\u03C1\u03BF\u03AD\u03BA\u03C5\u03C8\u03B5 \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
-    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03BA\u03AC\u03C0\u03BF\u03B9\u03BF \u03C3\u03C6\u03AC\u03BB\u03BC\u03B1",
-    "\u03C0\u03B1\u03C1\u03BF\u03C5\u03C3\u03B9\u03AC\u03C3\u03C4\u03B7\u03BA\u03B5 \u03C0\u03C1\u03CC\u03B2\u03BB\u03B7\u03BC\u03B1",
-    "\u062D\u062F\u062B \u062E\u0637\u0623",
-    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629",
-    "\u062D\u062F\u062B \u0645\u0634\u0643\u0644\u0629",
-    "\u062D\u062F\u062B \u062E\u0637\u0623 \u0645\u0627",
-    "\u0648\u0627\u062C\u0647\u0646\u0627 \u0645\u0634\u0643\u0644\u0629",
-    "\u062D\u062F\u062B\u062A \u0645\u0634\u0643\u0644\u0629 \u0645\u0627",
-    "\u05DE\u05E9\u05D4\u05D5 \u05D4\u05E9\u05EA\u05D1\u05E9",
-    "\u05D0\u05D9\u05E8\u05E2\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
-    "\u05D4\u05EA\u05E8\u05D7\u05E9\u05D4 \u05E9\u05D2\u05D9\u05D0\u05D4",
-    "\u0E40\u0E01\u0E34\u0E14\u0E02\u0E49\u0E2D\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
-    "\u0E21\u0E35\u0E1A\u0E32\u0E07\u0E2D\u0E22\u0E48\u0E32\u0E07\u0E1C\u0E34\u0E14\u0E1E\u0E25\u0E32\u0E14",
-    "\u0E40\u0E01\u0E34\u0E14\u0E1B\u0E31\u0E0D\u0E2B\u0E32",
-    "\u0111\xE3 x\u1EA3y ra l\u1ED7i",
-    "c\xF3 l\u1ED7i x\u1EA3y ra",
-    "\u0111\xE3 c\xF3 l\u1ED7i x\u1EA3y ra",
-    // other
-    "ceva nu a func\u021Bionat",
-    "a ap\u0103rut o eroare",
-    "s-a produs o eroare",
-    "ceva a mers gre\u0219it",
-    "terjadi kesalahan",
-    "ada yang salah",
-    "terjadi masalah",
-    "\u043D\u0435\u0449\u043E \u0441\u0435 \u043E\u0431\u044A\u0440\u043A\u0430",
-    "\u0432\u044A\u0437\u043D\u0438\u043A\u043D\u0430 \u0433\u0440\u0435\u0448\u043A\u0430",
-    "ne\u0161to je po\u0161lo po zlu",
-    "do\u0161lo je do pogre\u0161ke"
-  ];
-  function normalizeErrorText(text) {
-    return text.normalize("NFKC").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "").replace(/[’‘ʼ]/g, "'").replace(/\s+/g, " ").trim().toLowerCase();
-  }
-  var NORMALIZED = CART_ERROR_PHRASES.map(normalizeErrorText);
-  function matchCartErrorText(text) {
-    if (!text) return null;
-    const normalized = normalizeErrorText(text);
-    return NORMALIZED.find((phrase) => normalized.includes(phrase)) ?? null;
-  }
-  function isCartErrorIdentifier(id) {
-    if (!id) return false;
-    const split = id.replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase();
-    if (!split.replace(/terror/g, "").includes("error")) return false;
-    if (/(coupon|voucher|promo|redeem|wallet|no-error|noerror|without-error)/.test(split)) return false;
-    return true;
-  }
-  function isCheckoutErrorPath(pathname) {
-    return /(?:^|\/)(?:error|errors|error-page)(?:\/|$|\.html?$)/i.test(pathname);
-  }
-  function parseCartErrorSignal(value) {
-    if (!value || typeof value !== "object") return null;
-    const v = value;
-    if (v.action !== "cart error -> reload" || typeof v.id !== "string" || typeof v.at !== "number" || !Number.isFinite(v.at) || typeof v.text !== "string") return null;
-    return {
-      id: v.id,
-      at: v.at,
-      action: v.action,
-      text: v.text,
-      sessionId: typeof v.sessionId === "string" ? v.sessionId : "",
-      ...typeof v.frameStartedAt === "number" ? { frameStartedAt: v.frameStartedAt } : {}
-    };
-  }
-  function errorReloadWaitMs(last, now) {
-    if (last == null || !Number.isFinite(last) || last <= 0) return 0;
-    const age = now - last;
-    if (age >= ERROR_RELOAD_COOLDOWN_MS) return 0;
-    return Math.min(ERROR_RELOAD_COOLDOWN_MS, ERROR_RELOAD_COOLDOWN_MS - age);
-  }
-  function isStoreCartPath(pathname) {
-    return /^(?:\/[a-z]{2}-[a-z]{2})?\/(?:pages\/)?cart\/?$/i.test(pathname);
-  }
-
   // src/cart-error-dom.ts
   var SKIP_TAGS = /* @__PURE__ */ new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TEXTAREA", "IFRAME"]);
   var INLINE_TAGS = /* @__PURE__ */ new Set(["SPAN", "B", "STRONG", "EM", "I", "A", "SMALL", "U", "MARK", "FONT", "CODE", "LABEL", "SUB", "SUP"]);
@@ -1405,41 +1732,6 @@
     return "missing";
   }
 
-  // src/core/timing.ts
-  var MIN_INTERVAL_SEC = 15;
-  var DEFAULT_INTERVAL_SEC = 20;
-  var MAX_INTERVAL_SEC = 300;
-  var DEFAULT_MAX_PURCHASES = 1500;
-  var BACKOFF_CAP_MS = 5 * 60 * 1e3;
-  function clampIntervalSec(value) {
-    if (!Number.isFinite(value)) return DEFAULT_INTERVAL_SEC;
-    return Math.min(MAX_INTERVAL_SEC, Math.max(MIN_INTERVAL_SEC, Math.round(value)));
-  }
-  function clampMaxPurchases(value) {
-    if (!Number.isFinite(value)) return DEFAULT_MAX_PURCHASES;
-    return Math.min(1500, Math.max(1, Math.round(value)));
-  }
-  function jitteredDelayMs(intervalSec, rng = Math.random) {
-    const base = clampIntervalSec(intervalSec);
-    const minSec = Math.max(MIN_INTERVAL_SEC, base - 3);
-    const maxSec = base + 5;
-    const unit = Math.min(1, Math.max(0, rng()));
-    const seconds = minSec + unit * (maxSec - minSec);
-    return Math.round(seconds * 1e3);
-  }
-  function backoffDelayMs(baseMs, consecutiveErrors, capMs = BACKOFF_CAP_MS) {
-    const base = Number.isFinite(baseMs) && baseMs > 0 ? baseMs : MIN_INTERVAL_SEC * 1e3;
-    const errors = Number.isFinite(consecutiveErrors) ? Math.max(0, Math.floor(consecutiveErrors)) : 0;
-    if (errors === 0) return Math.round(base);
-    const factor = Math.pow(2, Math.min(errors, 8));
-    return Math.min(capMs, Math.round(base * factor));
-  }
-  function nextWaitMs(intervalSec, consecutiveErrors, rng = Math.random) {
-    const jittered = jitteredDelayMs(intervalSec, rng);
-    if (consecutiveErrors <= 0) return jittered;
-    return backoffDelayMs(jittered, consecutiveErrors);
-  }
-
   // src/i18n.ts
   var STRINGS = {
     de: {
@@ -1454,7 +1746,7 @@
       lastTotal: "Letzte Summe",
       cartFrame: "Warenkorb-Fenster",
       log: "Protokoll",
-      copyLog: "Log kopieren",
+      copyLog: "Debug-Log kopieren",
       copied: "Log kopiert",
       copyToken: "Token kopieren",
       tokenCopied: "pdccws_p in die Zwischenablage kopiert",
@@ -1496,7 +1788,7 @@
       lastTotal: "Last total",
       cartFrame: "Cart frame",
       log: "Log",
-      copyLog: "Copy log",
+      copyLog: "Copy debug log",
       copied: "Log copied",
       copyToken: "Copy token",
       tokenCopied: "pdccws_p copied to clipboard",
@@ -2271,197 +2563,116 @@
     return cta.kind === "owned";
   }
 
-  // src/storage.ts
-  var STORAGE_KEY = "psn-free-checkout-v1";
-  var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
-  var LOG_KEY = "psn-free-checkout-log-v1";
-  var HEARTBEAT_KEY = "psn-free-checkout-iframe-heartbeat-v1";
-  var CART_ERROR_KEY = "psn-free-checkout-cart-error-v1";
-  var CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
-  var CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
-  var SESSION_MARK = "psn-free-checkout-session-mark";
-  var LOG_LIMIT = 80;
-  var QUEUE_KEY = "psn-free-checkout-psfree-queue-v1";
-  var QUEUE_CHUNKS_KEY = "psn-free-checkout-psfree-chunks-v1";
-  function emptySession(sessionId = "") {
-    return {
-      sessionId,
-      purchases: 0,
-      pausedReason: null,
-      lastTotal: null,
-      lastOrderNumber: null,
-      countedOrders: [],
-      log: [],
-      consecutiveErrors: 0,
-      purchaseClickedAt: null
-    };
+  // src/cart-api.ts
+  var CART_MUTATION_RE = /mutation\s+([A-Za-z0-9_]*(?:[Aa]dd\w*[Cc]art|[Cc]art\w*[Aa]dd)\w*)/;
+  async function sha256Hex(text) {
+    const bytes = new TextEncoder().encode(text);
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
   }
-  function readLocal(key, fallback) {
-    try {
-      const raw = localStorage.getItem(key);
-      if (!raw) return fallback;
-      return JSON.parse(raw);
-    } catch {
-      return fallback;
-    }
+  function localeParts(locale) {
+    const [lang, region] = locale.toLowerCase().split("-");
+    return { lang: lang || "de", region: (region || "de").toUpperCase() };
   }
-  function writeLocal(key, value) {
+  async function readChihiro(locale, productId) {
+    const { lang, region } = localeParts(locale);
+    const url = `https://store.playstation.com/store/api/chihiro/00_09_000/container/${region}/${lang}/999/${encodeURIComponent(productId)}`;
     try {
-      localStorage.setItem(key, JSON.stringify(value));
-    } catch {
-    }
-  }
-  function readShared(key, fallback) {
-    try {
-      if (typeof GM_getValue === "function") {
-        const value = GM_getValue(key, fallback);
-        return value == null ? fallback : value;
+      const res = await fetch(url, { credentials: "include" });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const priceText = data.default_sku?.display_price ?? null;
+      let free = false;
+      if (priceText != null) {
+        const parsed = parsePrice(priceText);
+        free = parsed.ok && isExactlyFree(parsed);
       }
+      return {
+        skuId: typeof data.default_sku?.id === "string" ? data.default_sku.id : null,
+        priceText,
+        free,
+        contentType: data.game_contentType || ""
+      };
     } catch {
+      return null;
     }
-    return readLocal(key, fallback);
   }
-  function writeShared(key, value) {
-    try {
-      if (typeof GM_setValue === "function") GM_setValue(key, value);
-    } catch {
-    }
-    writeLocal(key, value);
-  }
-  function loadSettings() {
-    return normalizeSettings(readShared(STORAGE_KEY, {}));
-  }
-  function saveSettings(settings2) {
-    writeShared(STORAGE_KEY, normalizeSettings(settings2));
-  }
-  function normalizeSettings(input) {
-    const src = input ?? {};
-    return {
-      lang: src.lang === "en" ? "en" : "de",
-      intervalSec: clampIntervalSec(Number(src.intervalSec ?? DEFAULT_INTERVAL_SEC)),
-      maxPurchases: clampMaxPurchases(
-        Number(
-          // Old default was 50; bump saved installs to the new default of 1500.
-          Number(src.maxPurchases) === 50 ? DEFAULT_MAX_PURCHASES : src.maxPurchases ?? DEFAULT_MAX_PURCHASES
-        )
-      ),
-      running: src.running === true,
-      notifications: src.notifications !== false
-    };
-  }
-  function loadSession() {
-    const stored = readShared(RUNTIME_KEY, emptySession());
-    return {
-      ...emptySession(stored.sessionId || ""),
-      ...stored,
-      purchases: Number(stored.purchases) || 0,
-      countedOrders: Array.isArray(stored.countedOrders) ? stored.countedOrders : [],
-      log: loadLog(),
-      consecutiveErrors: Number(stored.consecutiveErrors) || 0,
-      purchaseClickedAt: stored.purchaseClickedAt ?? null
-    };
-  }
-  function saveSession(session2) {
-    const { log: _log, ...rest } = session2;
-    writeShared(RUNTIME_KEY, rest);
-  }
-  function loadLog() {
-    const stored = readShared(LOG_KEY, []);
-    return Array.isArray(stored) ? stored.filter((line) => typeof line === "string").slice(-LOG_LIMIT) : [];
-  }
-  function appendLog(message) {
-    const stamp = (/* @__PURE__ */ new Date()).toLocaleTimeString();
-    const entry = `${stamp} ${message}`;
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const next = [...loadLog(), entry].slice(-LOG_LIMIT);
-      writeShared(LOG_KEY, next);
-      const verify = loadLog();
-      if (verify.includes(entry)) return verify;
-    }
-    return loadLog();
-  }
-  function clearLog() {
-    writeShared(LOG_KEY, []);
-  }
-  function pushLog(session2, message) {
-    return { ...session2, log: appendLog(message) };
-  }
-  function writeIframeHeartbeat(href) {
-    writeShared(HEARTBEAT_KEY, { at: Date.now(), href });
-  }
-  function loadIframeHeartbeat() {
-    const stored = readShared(HEARTBEAT_KEY, null);
-    if (!stored || typeof stored.at !== "number") return null;
-    return { at: stored.at, href: typeof stored.href === "string" ? stored.href : "" };
-  }
-  function loadCartError() {
-    return parseCartErrorSignal(readShared(CART_ERROR_KEY, null));
-  }
-  function saveCartError(signal) {
-    writeShared(CART_ERROR_KEY, signal);
-  }
-  function loadLastCartErrorReload() {
-    const value = readShared(CART_ERROR_RELOAD_KEY, null);
-    return typeof value === "number" && Number.isFinite(value) ? value : null;
-  }
-  function saveLastCartErrorReload(at) {
-    writeShared(CART_ERROR_RELOAD_KEY, at);
-  }
-  function markCartOpened(at = Date.now()) {
-    const current = loadCartOpenedAt();
-    if (current != null) return current;
-    writeShared(CART_OPENED_KEY, at);
-    return at;
-  }
-  function loadCartOpenedAt() {
-    const stored = readShared(CART_OPENED_KEY, null);
-    return typeof stored === "number" ? stored : null;
-  }
-  function clearCartOpened() {
-    writeShared(CART_OPENED_KEY, null);
-  }
-  function resetSessionIfNewStoreVisit() {
-    let mark = "";
-    try {
-      mark = sessionStorage.getItem(SESSION_MARK) || "";
-    } catch {
-      mark = "";
-    }
-    const current = loadSession();
-    if (mark && current.sessionId === mark) return current;
-    const sessionId = mark || `${Date.now()}`;
-    try {
-      sessionStorage.setItem(SESSION_MARK, sessionId);
-    } catch {
-    }
-    const fresh = emptySession(sessionId);
-    saveSession(fresh);
-    clearLog();
-    clearCartOpened();
-    return fresh;
-  }
-  function watchSharedState(onChange) {
-    try {
-      if (typeof GM_addValueChangeListener === "function") {
-        for (const key of [RUNTIME_KEY, STORAGE_KEY, LOG_KEY, HEARTBEAT_KEY, CART_OPENED_KEY, CART_ERROR_KEY]) {
-          GM_addValueChangeListener(key, () => onChange());
-        }
+  async function scriptTexts() {
+    const urls = Array.from(document.scripts).map((script) => script.src).filter((src) => src && /playstation\.com/.test(src));
+    const texts = [];
+    for (const src of urls.slice(0, 30)) {
+      try {
+        const res = await fetch(src, { credentials: "include" });
+        if (!res.ok) continue;
+        texts.push(await res.text());
+      } catch {
       }
-    } catch {
     }
-    window.setInterval(onChange, 1e3);
+    return texts;
   }
-  function loadQueueRaw() {
-    return readShared(QUEUE_KEY, null);
+  async function findCartAddMutation(texts) {
+    const sources = texts ?? await scriptTexts();
+    for (const text of sources) {
+      const match = text.match(CART_MUTATION_RE);
+      if (!match) continue;
+      const operationName = match[1];
+      if (/buy|purchase|checkout/i.test(operationName)) continue;
+      const start2 = text.lastIndexOf("mutation", match.index ?? 0);
+      const slice = text.slice(start2 >= 0 ? start2 : match.index ?? 0, (match.index ?? 0) + 800);
+      const end = slice.indexOf("}");
+      const documentText = (end >= 0 ? slice.slice(0, slice.indexOf("}", end + 1) + 1) : slice).replace(/\\n/g, "\n");
+      const sha256Hash = await sha256Hex(documentText);
+      return { operationName, sha256Hash, document: documentText };
+    }
+    return null;
   }
-  function saveQueueRaw(value) {
-    writeShared(QUEUE_KEY, value);
-  }
-  function loadQueueChunksRaw() {
-    return readShared(QUEUE_CHUNKS_KEY, null);
-  }
-  function saveQueueChunksRaw(value) {
-    writeShared(QUEUE_CHUNKS_KEY, value);
+  async function tryRemoteAdd(locale, productId) {
+    const info = await readChihiro(locale, productId);
+    if (!info) {
+      return { ok: false, outcome: "skipped", reason: "no store page; product lookup failed" };
+    }
+    if (!info.free) {
+      return {
+        ok: false,
+        outcome: "skipped",
+        reason: `no store page; not free (${info.priceText ?? "price missing"})`
+      };
+    }
+    const mutation = await findCartAddMutation();
+    if (!mutation) {
+      return {
+        ok: false,
+        outcome: "skipped",
+        reason: `no store page; no add-to-cart operation in store scripts (sku ${info.skuId ?? "missing"}, price ${info.priceText})`
+      };
+    }
+    if (!info.skuId) {
+      return { ok: false, outcome: "skipped", reason: "no store page; sku missing" };
+    }
+    try {
+      const res = await fetch("https://web.np.playstation.com/api/graphql/v1/op", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          operationName: mutation.operationName,
+          variables: { skuId: info.skuId, skuItems: [{ skuId: info.skuId }] },
+          extensions: { persistedQuery: { version: 1, sha256Hash: mutation.sha256Hash } }
+        })
+      });
+      const body = await res.json().catch(() => null);
+      if (!res.ok || body?.errors?.length) {
+        const message = body?.errors?.[0]?.message || `HTTP ${res.status}`;
+        return { ok: false, outcome: "skipped", reason: `no store page; cart add failed (${message})` };
+      }
+      return { ok: true, outcome: "added", reason: `added via ${mutation.operationName}` };
+    } catch (error) {
+      return {
+        ok: false,
+        outcome: "skipped",
+        reason: `no store page; cart add error (${error instanceof Error ? error.message : String(error)})`
+      };
+    }
   }
 
   // src/queue-runner.ts
@@ -2489,6 +2700,19 @@
     if (kind === "result") return test ? 2500 : 1e4;
     return test ? 8e3 : 12e4;
   }
+  var OPEN_COUNT_KEY = "psn-free-checkout-psfree-open-count";
+  function openCount(productId) {
+    const raw = readSession(OPEN_COUNT_KEY) || "";
+    const [id, count] = raw.split("|");
+    if (id !== productId) return 0;
+    const n = Number(count);
+    return Number.isFinite(n) ? n : 0;
+  }
+  function bumpOpenCount(productId) {
+    const next = openCount(productId) + 1;
+    writeSession(OPEN_COUNT_KEY, `${productId}|${next}`);
+    return next;
+  }
   function go(url, productId) {
     navigating = true;
     if (productId) writeSession(NAV_KEY, productId);
@@ -2497,9 +2721,40 @@
   function latestUrl(locale) {
     return `https://store.playstation.com/${locale}/pages/latest`;
   }
+  var CAPTURE_TTL_MS = 2 * 60 * 60 * 1e3;
+  function capturedHandoffHash() {
+    const capture = loadHandoffCapture();
+    if (!capture) return null;
+    if (Date.now() - capture.at > CAPTURE_TTL_MS) return null;
+    if (capture.source === "psfree-page" && capture.payload) {
+      const payload = capture.payload.startsWith("#") ? capture.payload.slice(1) : capture.payload;
+      const hash = payload.startsWith("cc-psfree=") ? `#${payload}` : `#cc-psfree=${payload}`;
+      return { hash, source: "psfree-page" };
+    }
+    if (capture.hash && capture.hash.includes("cc-psfree=")) {
+      return { hash: capture.hash, source: capture.source };
+    }
+    return null;
+  }
   function consumeHandoffFragment() {
-    const parts = readHandoffFragments(location.hash);
+    let parts = readHandoffFragments(location.hash);
+    let source = "fragment";
+    if (!parts.length) {
+      const query = new URLSearchParams(location.search).get("cc-psfree");
+      if (query) {
+        parts = readHandoffFragments(`#cc-psfree=${query}`);
+        source = "query";
+      }
+    }
+    if (!parts.length) {
+      const captured = capturedHandoffHash();
+      if (captured) {
+        parts = readHandoffFragments(captured.hash);
+        source = captured.source;
+      }
+    }
     if (!parts.length) return false;
+    log(`handoff found via ${source} (${parts.length} part${parts.length === 1 ? "" : "s"}) at ${location.href}`);
     const rest = stripHandoffFragment(location.hash);
     try {
       history.replaceState(history.state, "", location.pathname + location.search + (rest ? `#${rest}` : ""));
@@ -2524,7 +2779,8 @@
       const payload = parseHandoffPayload(base64UrlDecode(data));
       const queue = createQueue(payload);
       saveQueue(queue);
-      log(`queue received: ${queue.items.length} items (${payload.locale})`);
+      saveHandoffCaptureRaw(null);
+      log(`queue received via ${source}: ${queue.items.length} items (${payload.locale}), first ${queue.items[0]?.productId ?? "-"}`);
       if (host && !host.isRunning()) {
       }
     } catch (error) {
@@ -2584,9 +2840,13 @@
     if (id != null && id.toUpperCase() === item.productId.toUpperCase()) return true;
     const nav = readSession(NAV_KEY);
     if (nav && nav.toUpperCase() === item.productId.toUpperCase() && /\/concept\//i.test(location.pathname)) return true;
+    if (nav && nav.toUpperCase() === item.productId.toUpperCase() && /\/error\/?$/i.test(location.pathname)) return true;
+    const errorId = new URLSearchParams(location.search).get("productId");
+    if (errorId && errorId.toUpperCase() === item.productId.toUpperCase()) return true;
     return false;
   }
   async function finishItem(queue, outcome, note) {
+    writeSession(OPEN_COUNT_KEY, "");
     const item = queue.items[queue.index];
     const count = readHeaderCartCount();
     const result = applyOutcome(queue, outcome, count);
@@ -2626,6 +2886,21 @@
       go(latestUrl(queue.locale));
     }
   }
+  function isErrorLanding() {
+    return /\/error\/?$/i.test(location.pathname) || isProductNotFound();
+  }
+  async function handleMissingStorePage(queue) {
+    const item = queue.items[queue.index];
+    if (!item) return;
+    log(`item ${queue.index + 1}/${queue.items.length} ${item.productId}: no store page at ${location.href}`);
+    const remote = await tryRemoteAdd(queue.locale, item.productId);
+    log(`item ${queue.index + 1}/${queue.items.length} remote add: ${remote.reason}`);
+    if (remote.ok) {
+      await finishItem(queue, remote.outcome, remote.reason);
+      return;
+    }
+    await finishItem(queue, "skipped", remote.reason.startsWith("no store page") ? remote.reason : `no store page; ${remote.reason}`);
+  }
   async function processItemPage(queue) {
     const item = queue.items[queue.index];
     if (!item) return;
@@ -2652,7 +2927,15 @@
       }
       return;
     }
+    if (isErrorLanding()) {
+      await handleMissingStorePage(queue);
+      return;
+    }
     const decision = decideProductAction();
+    if (decision.action === "skip" && decision.reason === "product page not found") {
+      await handleMissingStorePage(queue);
+      return;
+    }
     if (decision.action === "wait") {
       if (Date.now() - pageSeenAt > waitMs("cta")) {
         await finishItem(queue, "skipped", `timeout: ${decision.reason}`);
@@ -2780,8 +3063,16 @@
       const url = currentItemUrl(queue);
       if (url && !findCartIframe()) {
         const item = queue.items[queue.index];
-        log(`opening item ${queue.index + 1}/${queue.items.length}: ${item.productId}`);
+        const opens = bumpOpenCount(item.productId);
+        if (opens > 2) {
+          log(`item ${queue.index + 1}/${queue.items.length} ${item.productId}: opened ${opens} times, skipping to avoid a loop`);
+          await finishItem(queue, "skipped", "no store page; loop guard");
+          return;
+        }
+        log(`opening item ${queue.index + 1}/${queue.items.length}: ${item.productId} -> ${url} (now ${location.href}, open ${opens})`);
         go(url, item.productId);
+      } else if (url && findCartIframe()) {
+        log(`waiting to open item ${queue.index + 1}/${queue.items.length}: cart overlay is open at ${location.href}`);
       }
     } finally {
       busy = false;
@@ -3895,5 +4186,6 @@
   }
 
   // src/main.ts
+  captureHandoffEarly();
   boot();
 })();

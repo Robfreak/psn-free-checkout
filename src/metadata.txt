@@ -2,11 +2,12 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.5.0
+// @version      1.5.1
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
 // @match        https://store.playstation.com/*
+// @match        https://psfree.consolecheat.com/*
 // @match        https://checkout.playstation.com/*
 // @match        https://*.playstation.com/*
 // @match        https://playstation.com/*
@@ -23,7 +24,7 @@
 // @grant        GM_cookie
 // @grant        GM.cookie
 // @grant        GM_setClipboard
-// @run-at       document-idle
+// @run-at       document-start
 // @connect      none
 // @downloadURL  https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js
 // @updateURL    https://raw.githubusercontent.com/Robfreak/psn-free-checkout/main/psn-free-checkout.user.js

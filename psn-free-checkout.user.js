@@ -2,7 +2,7 @@
 // @name         PSN Free Checkout
 // @name:de      PSN Gratis-Checkout
 // @namespace    https://github.com/Robfreak/psn-free-checkout
-// @version      1.4.9
+// @version      1.5.0
 // @description  Completes PlayStation Store checkout only when the cart total and every line item are free.
 // @description:de Schließt den PlayStation-Store-Checkout nur ab, wenn Summe und jeder Artikel kostenlos sind.
 // @author       Robfreak
@@ -1478,7 +1478,11 @@
       iframeWaiting: "warte auf Meldung \u2026",
       iframeOk: "gemeldet",
       iframeMissing: "Script l\xE4uft nicht im Warenkorb-Fenster \u2013 in Tampermonkey pr\xFCfen, ob checkout.playstation.com erlaubt ist",
-      none: "\u2014"
+      none: "\u2014",
+      queueLabel: "psfree-Warteschlange",
+      queuePause: "Pause",
+      queueResume: "Fortsetzen",
+      queueCancel: "Abbrechen"
     },
     en: {
       title: "PSN Free Checkout",
@@ -1516,7 +1520,11 @@
       iframeWaiting: "waiting for report\u2026",
       iframeOk: "reported",
       iframeMissing: "Script is not running in the cart frame \u2013 check in Tampermonkey whether checkout.playstation.com is allowed",
-      none: "\u2014"
+      none: "\u2014",
+      queueLabel: "psfree queue",
+      queuePause: "Pause",
+      queueResume: "Resume",
+      queueCancel: "Cancel"
     }
   };
   function t(lang, key) {
@@ -1542,25 +1550,25 @@
   // src/panel.ts
   var HOST_ID = "psn-free-checkout-host";
   function ensurePanel(handlers) {
-    let host = document.getElementById(HOST_ID);
-    if (!host) {
-      host = document.createElement("div");
-      host.id = HOST_ID;
-      host.style.all = "initial";
-      host.style.position = "fixed";
-      host.style.zIndex = "2147483646";
-      host.style.right = "12px";
-      host.style.bottom = "12px";
-      (document.documentElement || document.body).appendChild(host);
+    let host2 = document.getElementById(HOST_ID);
+    if (!host2) {
+      host2 = document.createElement("div");
+      host2.id = HOST_ID;
+      host2.style.all = "initial";
+      host2.style.position = "fixed";
+      host2.style.zIndex = "2147483646";
+      host2.style.right = "12px";
+      host2.style.bottom = "12px";
+      (document.documentElement || document.body).appendChild(host2);
     }
-    const shadow2 = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const shadow2 = host2.shadowRoot ?? host2.attachShadow({ mode: "open" });
     if (!shadow2.getElementById("pfc-panel")) {
       shadow2.innerHTML = panelMarkup();
       bindPanel(shadow2, handlers);
     }
     return shadow2;
   }
-  function renderPanel(shadow2, settings2, session2, status, iframeStatus, iframeMissing2) {
+  function renderPanel(shadow2, settings2, session2, status, iframeStatus, iframeMissing2, queue) {
     const lang = settings2.lang;
     setText(shadow2, "pfc-title", t(lang, "title"));
     setText(shadow2, "pfc-start", t(lang, "start"));
@@ -1587,14 +1595,26 @@
     if (interval && document.activeElement !== interval) interval.value = String(settings2.intervalSec);
     const max = shadow2.getElementById("pfc-max");
     if (max && document.activeElement !== max) max.value = String(settings2.maxPurchases);
-    const log = shadow2.getElementById("pfc-log");
-    if (log) {
-      log.textContent = session2.log.length ? session2.log.join("\n") : t(lang, "none");
+    const log2 = shadow2.getElementById("pfc-log");
+    if (log2) {
+      log2.textContent = session2.log.length ? session2.log.join("\n") : t(lang, "none");
     }
     const start2 = shadow2.getElementById("pfc-start");
     const stop2 = shadow2.getElementById("pfc-stop");
     if (start2) start2.disabled = settings2.running && !session2.pausedReason;
     if (stop2) stop2.disabled = !settings2.running && !session2.pausedReason;
+    const queueRow = shadow2.getElementById("pfc-queue");
+    if (queueRow) {
+      const active = Boolean(queue?.active);
+      queueRow.hidden = !active;
+      if (active && queue) {
+        setText(shadow2, "pfc-queue-label", t(lang, "queueLabel"));
+        setText(shadow2, "pfc-queue-text", queue.text);
+        setText(shadow2, "pfc-queue-pause", queue.paused ? t(lang, "queueResume") : t(lang, "queuePause"));
+        shadow2.getElementById("pfc-queue-pause")?.setAttribute("data-paused", String(queue.paused));
+        setText(shadow2, "pfc-queue-cancel", t(lang, "queueCancel"));
+      }
+    }
   }
   function setText(shadow2, id, value) {
     const el = shadow2.getElementById(id);
@@ -1606,6 +1626,12 @@
     shadow2.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
     shadow2.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
     shadow2.getElementById("pfc-token")?.addEventListener("click", () => handlers.onCopyToken());
+    shadow2.getElementById("pfc-queue-pause")?.addEventListener("click", () => {
+      const btn = shadow2.getElementById("pfc-queue-pause");
+      if (btn?.getAttribute("data-paused") === "true") handlers.onQueueResume();
+      else handlers.onQueuePause();
+    });
+    shadow2.getElementById("pfc-queue-cancel")?.addEventListener("click", () => handlers.onQueueCancel());
     shadow2.getElementById("pfc-interval")?.addEventListener("change", (event) => {
       const value = Number(event.target.value);
       handlers.onInterval(value);
@@ -1642,7 +1668,11 @@
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang, #pfc-copy, #pfc-token { background: #31425c; }
+      #pfc-lang, #pfc-copy, #pfc-token, #pfc-queue-pause { background: #31425c; }
+      #pfc-queue-cancel { background: #8a3140; }
+      #pfc-queue { border: 1px solid #2b3b55; border-radius: 6px; padding: 6px; margin-bottom: 6px; }
+      #pfc-queue[hidden] { display: none; }
+      #pfc-queue-text { font-weight: 600; }
       input {
         width: 64px;
         background: #182334;
@@ -1678,6 +1708,13 @@
       <div class="row">
         <button id="pfc-token" type="button" class="grow"></button>
       </div>
+      <div id="pfc-queue" hidden>
+        <div class="row"><span class="muted" id="pfc-queue-label"></span><span id="pfc-queue-text" class="grow"></span></div>
+        <div class="row">
+          <button id="pfc-queue-pause" type="button"></button>
+          <button id="pfc-queue-cancel" type="button"></button>
+        </div>
+      </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>
       <div class="row"><label class="muted grow" id="pfc-max-label"></label><input id="pfc-max" type="number" min="1" step="1"></div>
@@ -1691,6 +1728,549 @@
   `;
   }
 
+  // src/core/queue.ts
+  var HANDOFF_PREFIX = "cc-psfree=";
+  var QUEUE_BATCH_SIZE = 10;
+  var QUEUE_MAX_ITEMS = 2e3;
+  var PRODUCT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{3,99}$/;
+  var LOCALE_RE = /^[a-z]{2}-[a-z]{2}$/;
+  function normalizeLocale(value) {
+    if (typeof value !== "string") return null;
+    const locale = value.trim().replace("_", "-").toLowerCase();
+    return LOCALE_RE.test(locale) ? locale : null;
+  }
+  function productUrl(locale, productId) {
+    return `https://store.playstation.com/${locale}/product/${encodeURIComponent(productId)}`;
+  }
+  function base64UrlDecode(input) {
+    const clean = input.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = clean + "=".repeat((4 - clean.length % 4) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+  function readHandoffFragment(hash) {
+    if (!hash) return null;
+    let raw = hash.startsWith("#") ? hash.slice(1) : hash;
+    const candidates = [raw, ...raw.split("&")];
+    for (const candidate of candidates) {
+      if (!candidate.startsWith(HANDOFF_PREFIX)) continue;
+      const body = candidate.slice(HANDOFF_PREFIX.length);
+      if (!body) return null;
+      const chunked = body.match(/^([A-Za-z0-9]{1,32})\.(\d{1,3})\.(\d{1,3})\.([A-Za-z0-9_-]+)$/);
+      if (chunked) {
+        const part = Number(chunked[2]);
+        const total = Number(chunked[3]);
+        if (total < 1 || total > 200 || part < 1 || part > total) return null;
+        return { id: chunked[1], part, total, data: chunked[4] };
+      }
+      if (!/^[A-Za-z0-9_-]+$/.test(body)) return null;
+      return { id: null, part: 1, total: 1, data: body };
+    }
+    return null;
+  }
+  function readHandoffFragments(hash) {
+    if (!hash) return [];
+    const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+    const parts = [];
+    for (const candidate of raw.split("&")) {
+      if (!candidate.startsWith(HANDOFF_PREFIX)) continue;
+      const part = readHandoffFragment(`#${candidate}`);
+      if (part) parts.push(part);
+    }
+    return parts;
+  }
+  function stripHandoffFragment(hash) {
+    const raw = hash.startsWith("#") ? hash.slice(1) : hash;
+    const kept = raw.split("&").filter((part) => !part.startsWith(HANDOFF_PREFIX));
+    return kept.join("&");
+  }
+  function safeStoreUrl(value, locale, productId) {
+    if (typeof value === "string") {
+      try {
+        const url = new URL(value);
+        if (url.protocol === "https:" && url.hostname === "store.playstation.com" && url.pathname.includes(`/product/${productId}`)) {
+          return `https://store.playstation.com${url.pathname}`;
+        }
+      } catch {
+      }
+    }
+    return productUrl(locale, productId);
+  }
+  function parseHandoffPayload(json) {
+    const data = JSON.parse(json);
+    if (!data || typeof data !== "object") throw new Error("payload is not an object");
+    if (data.v != null && data.v !== 1) throw new Error("unsupported payload version");
+    const locale = normalizeLocale(data.locale) ?? "en-us";
+    const region = typeof data.region === "string" ? data.region.slice(0, 8).toUpperCase() : "";
+    if (!Array.isArray(data.items)) throw new Error("payload has no items");
+    const seen = /* @__PURE__ */ new Set();
+    const items = [];
+    for (const raw of data.items) {
+      let productId = "";
+      let name = "";
+      let storeUrl = null;
+      if (typeof raw === "string") {
+        productId = raw.trim();
+      } else if (raw && typeof raw === "object") {
+        const obj = raw;
+        productId = typeof obj.productId === "string" ? obj.productId.trim() : "";
+        name = typeof obj.name === "string" ? obj.name.slice(0, 200) : "";
+        storeUrl = obj.storeUrl;
+      }
+      if (!PRODUCT_ID_RE.test(productId) || seen.has(productId)) continue;
+      seen.add(productId);
+      items.push({ productId, name: name || productId, storeUrl: safeStoreUrl(storeUrl, locale, productId) });
+      if (items.length >= QUEUE_MAX_ITEMS) break;
+    }
+    if (!items.length) throw new Error("payload has no valid items");
+    return { locale, region, items };
+  }
+  var CHUNK_TTL_MS = 30 * 60 * 1e3;
+  function collectChunk(buffer, part, now = Date.now()) {
+    if (part.total === 1) return { buffer: null, data: part.data };
+    const id = part.id ?? "";
+    let next = buffer && buffer.id === id && buffer.total === part.total && now - buffer.at < CHUNK_TTL_MS ? { ...buffer, parts: { ...buffer.parts } } : { id, total: part.total, parts: {}, at: now };
+    next.parts[String(part.part)] = part.data;
+    next.at = now;
+    for (let i = 1; i <= part.total; i++) {
+      if (typeof next.parts[String(i)] !== "string") return { buffer: next, data: null };
+    }
+    let joined = "";
+    for (let i = 1; i <= part.total; i++) joined += next.parts[String(i)];
+    return { buffer: null, data: joined };
+  }
+  function createQueue(payload, now = Date.now()) {
+    return {
+      id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
+      locale: payload.locale,
+      region: payload.region,
+      items: payload.items,
+      index: 0,
+      phase: "adding",
+      batchAdded: 0,
+      added: 0,
+      library: 0,
+      skipped: 0,
+      checkouts: 0,
+      pending: null,
+      pendingAt: null,
+      checkoutRequestedAt: null,
+      purchasesAtCheckout: null,
+      updatedAt: now
+    };
+  }
+  function parseQueueState(value) {
+    if (!value || typeof value !== "object") return null;
+    const q = value;
+    if (!Array.isArray(q.items) || !q.items.length) return null;
+    const items = q.items.filter(
+      (item) => Boolean(item) && typeof item.productId === "string" && typeof item.storeUrl === "string"
+    );
+    if (!items.length) return null;
+    const phase = q.phase === "checkout" || q.phase === "paused" ? q.phase : "adding";
+    return {
+      id: typeof q.id === "string" ? q.id : "queue",
+      locale: normalizeLocale(q.locale) ?? "en-us",
+      region: typeof q.region === "string" ? q.region : "",
+      items,
+      index: Math.max(0, Math.min(items.length, Number(q.index) || 0)),
+      phase,
+      batchAdded: Math.max(0, Number(q.batchAdded) || 0),
+      added: Math.max(0, Number(q.added) || 0),
+      library: Math.max(0, Number(q.library) || 0),
+      skipped: Math.max(0, Number(q.skipped) || 0),
+      checkouts: Math.max(0, Number(q.checkouts) || 0),
+      pending: typeof q.pending === "string" ? q.pending : null,
+      pendingAt: typeof q.pendingAt === "number" ? q.pendingAt : null,
+      checkoutRequestedAt: typeof q.checkoutRequestedAt === "number" ? q.checkoutRequestedAt : null,
+      purchasesAtCheckout: typeof q.purchasesAtCheckout === "number" ? q.purchasesAtCheckout : null,
+      updatedAt: typeof q.updatedAt === "number" ? q.updatedAt : 0
+    };
+  }
+  function applyOutcome(queue, outcome, cartCount, now = Date.now()) {
+    const next = { ...queue, pending: null, pendingAt: null, updatedAt: now };
+    next.index = Math.min(queue.items.length, queue.index + 1);
+    if (outcome === "added") {
+      next.added += 1;
+      next.batchAdded += 1;
+    } else if (outcome === "library") {
+      next.library += 1;
+    } else {
+      next.skipped += 1;
+    }
+    const batchFull = next.batchAdded >= QUEUE_BATCH_SIZE || cartCount != null && cartCount >= QUEUE_BATCH_SIZE;
+    if (batchFull && next.batchAdded > 0) {
+      next.phase = "checkout";
+      return { queue: next, next: "checkout" };
+    }
+    if (next.index >= next.items.length) {
+      if (next.batchAdded > 0) {
+        next.phase = "checkout";
+        return { queue: next, next: "checkout" };
+      }
+      return { queue: next, next: "done" };
+    }
+    return { queue: next, next: "item" };
+  }
+  function afterCheckout(queue, now = Date.now()) {
+    const next = {
+      ...queue,
+      batchAdded: 0,
+      phase: "adding",
+      checkoutRequestedAt: null,
+      purchasesAtCheckout: null,
+      updatedAt: now
+    };
+    return { queue: next, next: next.index >= next.items.length ? "done" : "item" };
+  }
+  function queueProgress(queue) {
+    return { done: Math.min(queue.index, queue.items.length), total: queue.items.length, skipped: queue.skipped };
+  }
+  function productIdFromPath(pathname) {
+    const match = pathname.match(/\/product\/([^/?#]+)/i);
+    if (!match) return null;
+    try {
+      return decodeURIComponent(match[1]);
+    } catch {
+      return match[1];
+    }
+  }
+
+  // src/queue-dom.ts
+  var ADD_CART_SUBTYPES = /* @__PURE__ */ new Set(["add_to_cart"]);
+  var ADD_LIBRARY_SUBTYPES = /* @__PURE__ */ new Set(["add_to_library"]);
+  var OWNED_SUBTYPES = /* @__PURE__ */ new Set([
+    "in_library",
+    "purchased",
+    "download",
+    "downloaded",
+    "installed"
+  ]);
+  var IN_CART_SUBTYPES = /* @__PURE__ */ new Set(["in_cart"]);
+  var ADD_CART_LABELS = [
+    "in den warenkorb",
+    "zum warenkorb hinzuf\xFCgen",
+    "add to cart",
+    "ajouter au panier",
+    "a\xF1adir al carrito",
+    "agregar al carrito",
+    "a\xF1adir a la cesta",
+    "adicionar ao carrinho",
+    "aggiungi al carrello",
+    "in winkelwagen",
+    "toevoegen aan winkelwagen",
+    "dodaj do koszyka",
+    "l\xE4gg i varukorgen",
+    "l\xE6g i kurv",
+    "legg i handlekurv",
+    "lis\xE4\xE4 ostoskoriin",
+    "do ko\u0161\xEDku",
+    "prida\u0165 do ko\u0161\xEDka",
+    "kos\xE1rba",
+    "adaug\u0103 \xEEn co\u0219",
+    "\u0432 \u043A\u043E\u0448\u043D\u0438\u0446\u0430\u0442\u0430",
+    "dodaj u ko\u0161aricu",
+    "\u03C0\u03C1\u03BF\u03C3\u03B8\u03AE\u03BA\u03B7 \u03C3\u03C4\u03BF \u03BA\u03B1\u03BB\u03AC\u03B8\u03B9",
+    "sepete ekle",
+    "\u0432 \u043A\u043E\u0440\u0437\u0438\u043D\u0443",
+    "\u0434\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0432 \u043A\u043E\u0440\u0437\u0438\u043D\u0443",
+    "\u0434\u043E \u043A\u043E\u0448\u0438\u043A\u0430",
+    "\u30AB\u30FC\u30C8\u306B\u5165\u308C\u308B",
+    "\uC7A5\uBC14\uAD6C\uB2C8\uC5D0 \uB2F4\uAE30",
+    "\u52A0\u5165\u8D2D\u7269\u8F66",
+    "\u52A0\u5165\u8CFC\u7269\u8ECA",
+    "\u0E43\u0E2A\u0E48\u0E23\u0E16\u0E40\u0E02\u0E47\u0E19",
+    "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E25\u0E07\u0E23\u0E16\u0E40\u0E02\u0E47\u0E19",
+    "tambahkan ke keranjang",
+    "tambah ke troli",
+    "th\xEAm v\xE0o gi\u1ECF",
+    "\u0623\u0636\u0641 \u0625\u0644\u0649 \u0627\u0644\u0639\u0631\u0628\u0629",
+    "\u0625\u0636\u0627\u0641\u0629 \u0625\u0644\u0649 \u0627\u0644\u0633\u0644\u0629",
+    "\u05D4\u05D5\u05E1\u05E3 \u05DC\u05E2\u05D2\u05DC\u05D4",
+    "\u05D4\u05D5\u05E1\u05E4\u05D4 \u05DC\u05E2\u05D2\u05DC\u05D4"
+  ];
+  var ADD_LIBRARY_LABELS = [
+    "zu bibliothek hinzuf\xFCgen",
+    "add to library",
+    "ajouter \xE0 la biblioth\xE8que",
+    "a\xF1adir a la biblioteca",
+    "agregar a la biblioteca",
+    "adicionar \xE0 biblioteca",
+    "aggiungi alla libreria",
+    "toevoegen aan bibliotheek",
+    "dodaj do biblioteki",
+    "l\xE4gg till i biblioteket",
+    "f\xF8j til bibliotek",
+    "legg til i biblioteket",
+    "lis\xE4\xE4 kirjastoon",
+    "p\u0159idat do knihovny",
+    "prida\u0165 do kni\u017Enice",
+    "hozz\xE1ad\xE1s a k\xF6nyvt\xE1rhoz",
+    "adaug\u0103 \xEEn bibliotec\u0103",
+    "\u0434\u043E\u0431\u0430\u0432\u0438 \u0432 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0430\u0442\u0430",
+    "dodaj u biblioteku",
+    "\u03C0\u03C1\u03BF\u03C3\u03B8\u03AE\u03BA\u03B7 \u03C3\u03C4\u03B7 \u03B2\u03B9\u03B2\u03BB\u03B9\u03BF\u03B8\u03AE\u03BA\u03B7",
+    "kitapl\u0131\u011Fa ekle",
+    "\u0434\u043E\u0431\u0430\u0432\u0438\u0442\u044C \u0432 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0443",
+    "\u0434\u043E \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u043A\u0438",
+    "\u30E9\u30A4\u30D6\u30E9\u30EA\u30FC\u306B\u8FFD\u52A0",
+    "\uB77C\uC774\uBE0C\uB7EC\uB9AC\uC5D0 \uCD94\uAC00",
+    "\u6DFB\u52A0\u5230\u6E38\u620F\u5E93",
+    "\u65B0\u589E\u81F3\u904A\u6232\u5EAB",
+    "\u0E40\u0E1E\u0E34\u0E48\u0E21\u0E44\u0E1B\u0E22\u0E31\u0E07\u0E04\u0E25\u0E31\u0E07",
+    "tambahkan ke pustaka",
+    "tambah ke pustaka",
+    "th\xEAm v\xE0o th\u01B0 vi\u1EC7n",
+    "\u0625\u0636\u0627\u0641\u0629 \u0625\u0644\u0649 \u0627\u0644\u0645\u0643\u062A\u0628\u0629",
+    "\u05D4\u05D5\u05E1\u05E3 \u05DC\u05E1\u05E4\u05E8\u05D9\u05D9\u05D4"
+  ];
+  var IN_CART_LABELS = [
+    "im warenkorb",
+    "in cart",
+    "dans le panier",
+    "en el carrito",
+    "en la cesta",
+    "no carrinho",
+    "nel carrello",
+    "in winkelwagen",
+    "w koszyku",
+    "i varukorgen",
+    "i kurven",
+    "i handlekurven",
+    "ostoskorissa",
+    "v ko\u0161\xEDku",
+    "a kos\xE1rban",
+    "\xEEn co\u0219",
+    "\u0432 \u043A\u043E\u0448\u043D\u0438\u0446\u0430\u0442\u0430",
+    "u ko\u0161arici",
+    "\u03C3\u03C4\u03BF \u03BA\u03B1\u03BB\u03AC\u03B8\u03B9",
+    "sepette",
+    "\u0432 \u043A\u043E\u0440\u0437\u0438\u043D\u0435",
+    "\u0443 \u043A\u043E\u0448\u0438\u043A\u0443",
+    "\u30AB\u30FC\u30C8\u306B\u8FFD\u52A0\u6E08\u307F",
+    "\uC7A5\uBC14\uAD6C\uB2C8\uC5D0 \uC788\uC74C",
+    "\u5DF2\u5728\u8D2D\u7269\u8F66",
+    "\u5DF2\u5728\u8CFC\u7269\u8ECA"
+  ];
+  var OWNED_LABELS = [
+    "in bibliothek",
+    "in der bibliothek",
+    "in library",
+    "dans la biblioth\xE8que",
+    "en la biblioteca",
+    "na biblioteca",
+    "nella libreria",
+    "in bibliotheek",
+    "w bibliotece",
+    "i biblioteket",
+    "kirjastossa",
+    "v knihovn\u011B",
+    "v kni\u017Enici",
+    "a k\xF6nyvt\xE1rban",
+    "\xEEn bibliotec\u0103",
+    "\u0432 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0430\u0442\u0430",
+    "u biblioteci",
+    "\u03C3\u03C4\u03B7 \u03B2\u03B9\u03B2\u03BB\u03B9\u03BF\u03B8\u03AE\u03BA\u03B7",
+    "kitapl\u0131kta",
+    "\u0432 \u0431\u0438\u0431\u043B\u0438\u043E\u0442\u0435\u043A\u0435",
+    "\u0443 \u0431\u0456\u0431\u043B\u0456\u043E\u0442\u0435\u0446\u0456",
+    "\u30E9\u30A4\u30D6\u30E9\u30EA\u30FC\u306B\u8FFD\u52A0\u6E08\u307F",
+    "\uB77C\uC774\uBE0C\uB7EC\uB9AC\uC5D0 \uC788\uC74C",
+    "\u5DF2\u5728\u6E38\u620F\u5E93",
+    "\u5DF2\u5728\u904A\u6232\u5EAB",
+    "gekauft",
+    "purchased",
+    "achet\xE9",
+    "comprado",
+    "acquistato",
+    "gekocht",
+    "kupiono",
+    "instalado",
+    "download",
+    "herunterladen",
+    "herunterladen",
+    "t\xE9l\xE9charger",
+    "descargar",
+    "scarica",
+    "baixar",
+    "pobierz",
+    "\u0441\u043A\u0430\u0447\u0430\u0442\u044C",
+    "\u30C0\u30A6\u30F3\u30ED\u30FC\u30C9"
+  ];
+  function norm(text) {
+    return text.replace(/\s+/g, " ").trim().toLowerCase();
+  }
+  function hasLabel(label, list) {
+    const value = norm(label);
+    return list.some((entry) => value === entry || value.startsWith(entry + " ") || value.includes(entry));
+  }
+  function allElementsDeep2(root = document, out = []) {
+    root.querySelectorAll("*").forEach((el) => {
+      out.push(el);
+      const sr = el.shadowRoot;
+      if (sr) allElementsDeep2(sr, out);
+    });
+    return out;
+  }
+  function textOf(el) {
+    return (el?.textContent || "").replace(/\s+/g, " ").trim();
+  }
+  function isHidden(el) {
+    let node = el;
+    while (node) {
+      if (node.getAttribute("aria-hidden") === "true" || node.hidden) return true;
+      const root = node.getRootNode();
+      node = node.parentElement ?? root.host ?? null;
+    }
+    return false;
+  }
+  function decodeAttr(value) {
+    return value || "";
+  }
+  function attrField(el, field) {
+    for (const attr of ["data-telemetry-meta", "data-track", "data-track-click"]) {
+      const raw = decodeAttr(el.getAttribute(attr));
+      const m = raw.match(new RegExp(`"${field}"\\s*:\\s*"([^"]*)"`));
+      if (m) return m[1];
+    }
+    return "";
+  }
+  function closestQa(el, prefix) {
+    let node = el;
+    while (node) {
+      const qa = node.getAttribute("data-qa") || "";
+      if (qa.startsWith(prefix)) return node;
+      const root = node.getRootNode();
+      node = node.parentElement ?? root.host ?? null;
+    }
+    return null;
+  }
+  function priceNear(button) {
+    const container = closestQa(button.parentElement ?? button, "mfeCtaMain") || closestQa(button.parentElement ?? button, "mfeUpsell") || button.parentElement?.parentElement?.parentElement || null;
+    const scope = container ?? document;
+    const candidates = allElementsDeep2(scope).filter((el) => {
+      const qa = el.getAttribute("data-qa") || "";
+      const tid = el.getAttribute("data-testid") || "";
+      return /finalPrice$/.test(qa) || tid === "finalPrice" || /price.*final/i.test(tid);
+    });
+    for (const el of candidates) {
+      const text = textOf(el);
+      if (text) return text;
+    }
+    const meta = button.getAttribute("data-telemetry-meta") || "";
+    const m = meta.match(/"discountPriceValue"\s*:\s*(-?\d+(?:\.\d+)?)/);
+    if (m) return Number(m[1]) === 0 ? "0" : m[1];
+    return null;
+  }
+  function classify(button, label) {
+    const subType = (attrField(button, "ctaSubType") || "").toLowerCase();
+    const eventName = (attrField(button, "eventName") || attrField(button, "interactCta") || "").toLowerCase();
+    const trackClick = (button.getAttribute("data-track-click") || "").toLowerCase();
+    if (subType) {
+      if (ADD_CART_SUBTYPES.has(subType)) return { kind: "add-cart", subType };
+      if (ADD_LIBRARY_SUBTYPES.has(subType)) return { kind: "add-library", subType };
+      if (IN_CART_SUBTYPES.has(subType)) return { kind: "in-cart", subType };
+      if (OWNED_SUBTYPES.has(subType) || subType.startsWith("download")) return { kind: "owned", subType };
+      if (/buy|purchase|preorder|pre_order|subscri|upsell|upgrade|trial|rent/.test(subType)) {
+        return { kind: "paid", subType };
+      }
+    }
+    if (eventName === "add to cart" || trackClick.endsWith(":addtocart")) return { kind: "add-cart", subType };
+    if (eventName === "add to library" || trackClick.endsWith(":addtolibrary")) return { kind: "add-library", subType };
+    if (hasLabel(label, IN_CART_LABELS)) return { kind: "in-cart", subType };
+    if (hasLabel(label, ADD_CART_LABELS)) return { kind: "add-cart", subType };
+    if (hasLabel(label, ADD_LIBRARY_LABELS)) return { kind: "add-library", subType };
+    if (hasLabel(label, OWNED_LABELS)) return { kind: "owned", subType };
+    return { kind: "unknown", subType };
+  }
+  function labelOf(button) {
+    return [textOf(button), button.getAttribute("aria-label") || ""].filter(Boolean).join(" ").trim();
+  }
+  function slotHidden(el) {
+    if (el.getAttribute("aria-hidden") === "true" || el.hidden) return true;
+    let node = el.parentElement;
+    while (node) {
+      const qa = node.getAttribute("data-qa") || "";
+      if (qa.startsWith("inline-toast#slot")) {
+        return node.getAttribute("aria-hidden") === "true";
+      }
+      if (qa === "mfeCtaMain") break;
+      node = node.parentElement;
+    }
+    return false;
+  }
+  function inspectProductCta(doc = document) {
+    const all = allElementsDeep2(doc);
+    const buttons = all.filter((el) => el.matches("button, [role='button'], a[role='button']"));
+    const scored = [];
+    for (const el of buttons) {
+      const qa = el.getAttribute("data-qa") || "";
+      if (/hiddenCta|wishlist|signin|sign-in|star-rating/i.test(qa)) continue;
+      if (qa === "mfeCtaMain#cta#action") {
+        if (slotHidden(el)) continue;
+      } else if (isHidden(el)) continue;
+      let score = 0;
+      if (qa === "mfeCtaMain#cta#action") score = 3;
+      else if (closestQa(el, "mfeCtaMain")) score = 2;
+      else if (/cta.*action$/.test(qa) && closestQa(el, "mfeUpsell#productEdition0")) score = 1;
+      if (score) scored.push({ el, score });
+    }
+    scored.sort((a, b) => b.score - a.score);
+    let chosen = scored[0]?.el ?? null;
+    if (!chosen) {
+      for (const el of buttons) {
+        const qa = el.getAttribute("data-qa") || "";
+        if (/hiddenCta|wishlist/i.test(qa) || isHidden(el)) continue;
+        const label2 = labelOf(el);
+        if (hasLabel(label2, ADD_CART_LABELS) || hasLabel(label2, ADD_LIBRARY_LABELS) || hasLabel(label2, IN_CART_LABELS) || hasLabel(label2, OWNED_LABELS)) {
+          chosen = el;
+          break;
+        }
+      }
+    }
+    if (!chosen) return null;
+    const label = labelOf(chosen);
+    const { kind, subType } = classify(chosen, label);
+    const priceText = priceNear(chosen);
+    let priceFree = null;
+    if (priceText != null) {
+      const parsed = parsePrice(priceText);
+      priceFree = parsed.ok ? isExactlyFree(parsed) : null;
+    }
+    const btn = chosen;
+    const disabled = Boolean(btn.disabled) || chosen.getAttribute("aria-disabled") === "true";
+    return { kind, label, subType, priceText, priceFree, disabled, button: chosen };
+  }
+  function isProductNotFound(doc = document) {
+    return Boolean(doc.querySelector('[data-qa="page-not-found"], [data-qa="error#header"]'));
+  }
+  function decideProductAction(doc = document) {
+    if (isProductNotFound(doc)) return { action: "skip", reason: "product page not found", cta: null };
+    const cta = inspectProductCta(doc);
+    if (!cta) return { action: "wait", reason: "CTA not found yet" };
+    if (cta.kind === "owned") return { action: "skip", reason: `already owned (${cta.label})`, cta };
+    if (cta.kind === "in-cart") return { action: "skip", reason: `already in cart (${cta.label})`, cta };
+    if (cta.kind === "paid") return { action: "skip", reason: `not an add button (${cta.label || cta.subType})`, cta };
+    if (cta.kind === "unknown") return { action: "skip", reason: `unknown CTA "${cta.label}"`, cta };
+    if (cta.priceFree !== true) {
+      return {
+        action: "skip",
+        reason: cta.priceText == null ? "price not found" : `not free (${cta.priceText})`,
+        cta
+      };
+    }
+    if (cta.disabled) return { action: "wait", reason: "CTA disabled" };
+    return { action: "click", kind: cta.kind, cta };
+  }
+  function addConfirmed(kind, doc = document) {
+    const cta = inspectProductCta(doc);
+    if (!cta) return false;
+    if (kind === "add-cart") return cta.kind === "in-cart" || cta.kind === "owned";
+    return cta.kind === "owned";
+  }
+
   // src/storage.ts
   var STORAGE_KEY = "psn-free-checkout-v1";
   var RUNTIME_KEY = "psn-free-checkout-runtime-v1";
@@ -1701,6 +2281,8 @@
   var CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
   var SESSION_MARK = "psn-free-checkout-session-mark";
   var LOG_LIMIT = 80;
+  var QUEUE_KEY = "psn-free-checkout-psfree-queue-v1";
+  var QUEUE_CHUNKS_KEY = "psn-free-checkout-psfree-chunks-v1";
   function emptySession(sessionId = "") {
     return {
       sessionId,
@@ -1869,12 +2451,348 @@
     }
     window.setInterval(onChange, 1e3);
   }
+  function loadQueueRaw() {
+    return readShared(QUEUE_KEY, null);
+  }
+  function saveQueueRaw(value) {
+    writeShared(QUEUE_KEY, value);
+  }
+  function loadQueueChunksRaw() {
+    return readShared(QUEUE_CHUNKS_KEY, null);
+  }
+  function saveQueueChunksRaw(value) {
+    writeShared(QUEUE_CHUNKS_KEY, value);
+  }
+
+  // src/queue-runner.ts
+  var host = null;
+  var busy = false;
+  var navigating = false;
+  var lastWaitLog = "";
+  var pageSeenAt = Date.now();
+  var pageSeenHref = "";
+  function initQueueRunner(h) {
+    host = h;
+  }
+  function loadQueue() {
+    return parseQueueState(loadQueueRaw());
+  }
+  function saveQueue(queue) {
+    saveQueueRaw(queue);
+  }
+  function log(message) {
+    host?.debug(`psfree: ${message}`);
+  }
+  function waitMs(kind) {
+    const test = host?.testHarness() ?? false;
+    if (kind === "cta") return test ? 2500 : 15e3;
+    if (kind === "result") return test ? 2500 : 1e4;
+    return test ? 8e3 : 12e4;
+  }
+  function go(url, productId) {
+    navigating = true;
+    if (productId) writeSession(NAV_KEY, productId);
+    location.assign(url);
+  }
+  function latestUrl(locale) {
+    return `https://store.playstation.com/${locale}/pages/latest`;
+  }
+  function consumeHandoffFragment() {
+    const parts = readHandoffFragments(location.hash);
+    if (!parts.length) return false;
+    const rest = stripHandoffFragment(location.hash);
+    try {
+      history.replaceState(history.state, "", location.pathname + location.search + (rest ? `#${rest}` : ""));
+    } catch {
+    }
+    const stored = loadQueueChunksRaw();
+    const buffer = stored && typeof stored === "object" ? stored : null;
+    let nextBuffer = buffer;
+    let data = null;
+    for (const part of parts) {
+      const collected = collectChunk(nextBuffer, part);
+      nextBuffer = collected.buffer;
+      if (collected.data != null) data = collected.data;
+    }
+    saveQueueChunksRaw(nextBuffer);
+    if (data == null) {
+      log(`handoff part ${parts[parts.length - 1].part}/${parts[parts.length - 1].total} received, waiting for the remaining parts`);
+      host?.refreshPanel();
+      return true;
+    }
+    try {
+      const payload = parseHandoffPayload(base64UrlDecode(data));
+      const queue = createQueue(payload);
+      saveQueue(queue);
+      log(`queue received: ${queue.items.length} items (${payload.locale})`);
+      if (host && !host.isRunning()) {
+      }
+    } catch (error) {
+      log(`handoff ignored: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    host?.refreshPanel();
+    return true;
+  }
+  function queuePanelInfo() {
+    const queue = loadQueue();
+    if (!queue) return { active: false, paused: false, text: "" };
+    const p = queueProgress(queue);
+    const de = (host?.lang() ?? "de") === "de";
+    const state = queue.phase === "paused" ? de ? " \xB7 pausiert" : " \xB7 paused" : queue.phase === "checkout" ? de ? " \xB7 Checkout" : " \xB7 checkout" : "";
+    const text = de ? `${p.done} von ${p.total} \xB7 \xFCbersprungen: ${p.skipped}${state}` : `${p.done} of ${p.total} \xB7 skipped: ${p.skipped}${state}`;
+    return { active: true, paused: queue.phase === "paused", text };
+  }
+  function pauseQueue() {
+    const queue = loadQueue();
+    if (!queue || queue.phase === "paused") return;
+    saveQueue({ ...queue, phase: "paused", updatedAt: Date.now() });
+    log("queue paused");
+    host?.refreshPanel();
+  }
+  function resumeQueue() {
+    const queue = loadQueue();
+    if (!queue || queue.phase !== "paused") return;
+    const phase = queue.checkoutRequestedAt != null || queue.batchAdded > 0 && queue.index >= queue.items.length ? "checkout" : "adding";
+    saveQueue({ ...queue, phase, updatedAt: Date.now() });
+    log("queue resumed");
+    if (phase === "checkout") host?.setRunning(true);
+    host?.refreshPanel();
+    void queueTick();
+  }
+  function cancelQueue() {
+    if (!loadQueue()) return;
+    saveQueue(null);
+    saveQueueChunksRaw(null);
+    log("queue cancelled and cleared");
+    host?.refreshPanel();
+  }
+  function finishQueue(queue, reason) {
+    log(
+      `queue finished (${reason}): ${queue.items.length} items, added to cart ${queue.added}, added to library ${queue.library}, skipped ${queue.skipped}, checkouts ${queue.checkouts}`
+    );
+    saveQueue(null);
+    host?.refreshPanel();
+  }
+  function currentItemUrl(queue) {
+    const item = queue.items[queue.index];
+    return item ? item.storeUrl : null;
+  }
+  function onItemPage(queue) {
+    const item = queue.items[queue.index];
+    if (!item) return false;
+    const id = productIdFromPath(location.pathname);
+    if (id != null && id.toUpperCase() === item.productId.toUpperCase()) return true;
+    const nav = readSession(NAV_KEY);
+    if (nav && nav.toUpperCase() === item.productId.toUpperCase() && /\/concept\//i.test(location.pathname)) return true;
+    return false;
+  }
+  async function finishItem(queue, outcome, note) {
+    const item = queue.items[queue.index];
+    const count = readHeaderCartCount();
+    const result = applyOutcome(queue, outcome, count);
+    log(`item ${queue.index + 1}/${queue.items.length} ${item?.name ?? ""}: ${outcome} (${note})`);
+    if (result.next === "done") {
+      finishQueue(result.queue, "all items processed");
+      return;
+    }
+    saveQueue(result.queue);
+    host?.refreshPanel();
+    if (result.next === "checkout") {
+      await beginCheckout(result.queue);
+      return;
+    }
+    const url = currentItemUrl(result.queue);
+    if (url) go(url, result.queue.items[result.queue.index]?.productId);
+  }
+  async function beginCheckout(queue) {
+    if (!host) return;
+    if (host.purchases() >= host.maxPurchases()) {
+      saveQueue({ ...queue, phase: "paused" });
+      log("queue paused: max purchases limit reached");
+      host.refreshPanel();
+      return;
+    }
+    const next = {
+      ...queue,
+      phase: "checkout",
+      checkoutRequestedAt: Date.now(),
+      purchasesAtCheckout: host.purchases()
+    };
+    saveQueue(next);
+    host.setRunning(true);
+    log(`batch ready (${queue.batchAdded} added) -> opening cart for free-only checkout`);
+    host.refreshPanel();
+    if (!findCartIframe() && !/\/pages\/latest/.test(location.pathname)) {
+      go(latestUrl(queue.locale));
+    }
+  }
+  async function processItemPage(queue) {
+    const item = queue.items[queue.index];
+    if (!item) return;
+    if (pageSeenHref !== location.href) {
+      pageSeenHref = location.href;
+      pageSeenAt = Date.now();
+    }
+    if (queue.pending === item.productId) {
+      const kind = pendingKind(item.productId);
+      const count = readHeaderCartCount();
+      const before2 = pendingCount(item.productId);
+      const confirmed = addConfirmed(kind) || kind === "add-cart" && count != null && before2 != null && count > before2;
+      if (confirmed) {
+        await finishItem(queue, kind === "add-cart" ? "added" : "library", "confirmed");
+        return;
+      }
+      const age = Date.now() - (queue.pendingAt ?? Date.now());
+      if (age > waitMs("result")) {
+        if (kind === "add-library") {
+          await finishItem(queue, "library", "clicked, no confirmation shown");
+        } else {
+          await finishItem(queue, "skipped", "add to cart not confirmed");
+        }
+      }
+      return;
+    }
+    const decision = decideProductAction();
+    if (decision.action === "wait") {
+      if (Date.now() - pageSeenAt > waitMs("cta")) {
+        await finishItem(queue, "skipped", `timeout: ${decision.reason}`);
+      } else if (lastWaitLog !== location.href + decision.reason) {
+        lastWaitLog = location.href + decision.reason;
+        log(`waiting: ${decision.reason}`);
+      }
+      return;
+    }
+    if (decision.action === "skip") {
+      await finishItem(queue, "skipped", decision.reason);
+      return;
+    }
+    const button = decision.cta.button;
+    if (!button) {
+      await finishItem(queue, "skipped", "CTA disappeared");
+      return;
+    }
+    const before = readHeaderCartCount();
+    if (!safeClick(button)) {
+      await finishItem(queue, "skipped", "CTA click blocked");
+      return;
+    }
+    rememberPending(item.productId, decision.kind, before);
+    saveQueue({ ...queue, pending: item.productId, pendingAt: Date.now(), updatedAt: Date.now() });
+    log(`item ${queue.index + 1}/${queue.items.length} ${item.name}: clicked "${decision.cta.label}" (${decision.kind}, price "${decision.cta.priceText}")`);
+  }
+  var PENDING_KIND_KEY = "psn-free-checkout-psfree-pending-kind";
+  var PENDING_COUNT_KEY = "psn-free-checkout-psfree-pending-count";
+  var NAV_KEY = "psn-free-checkout-psfree-nav";
+  function readSession(key) {
+    try {
+      return sessionStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+  function writeSession(key, value) {
+    try {
+      if (value == null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    } catch {
+    }
+  }
+  function rememberPending(productId, kind, count) {
+    writeSession(PENDING_KIND_KEY, `${productId}|${kind}`);
+    writeSession(PENDING_COUNT_KEY, count == null ? null : `${productId}|${count}`);
+  }
+  function pendingKind(productId) {
+    const raw = readSession(PENDING_KIND_KEY) || "";
+    const [id, kind] = raw.split("|");
+    if (id === productId && kind === "add-library") return "add-library";
+    return "add-cart";
+  }
+  function pendingCount(productId) {
+    const raw = readSession(PENDING_COUNT_KEY) || "";
+    const [id, count] = raw.split("|");
+    if (id !== productId || count == null || count === "") return null;
+    const n = Number(count);
+    return Number.isFinite(n) ? n : null;
+  }
+  async function checkoutTick(queue) {
+    if (!host) return;
+    if (queue.checkoutRequestedAt == null) {
+      await beginCheckout(queue);
+      return;
+    }
+    if (host.purchases() > (queue.purchasesAtCheckout ?? host.purchases())) {
+      const result = afterCheckout({ ...queue, checkouts: queue.checkouts + 1 });
+      log(`batch checkout completed (${result.queue.checkouts})`);
+      if (result.next === "done") {
+        finishQueue(result.queue, "all items processed");
+        return;
+      }
+      saveQueue(result.queue);
+      const url = currentItemUrl(result.queue);
+      if (url) go(url, result.queue.items[result.queue.index]?.productId);
+      return;
+    }
+    if (host.pausedReason()) {
+      saveQueue({ ...queue, phase: "paused" });
+      log(`queue paused: checkout paused (${host.pausedReason()})`);
+      host.refreshPanel();
+      return;
+    }
+    const age = Date.now() - queue.checkoutRequestedAt;
+    if (age > waitMs("checkout")) {
+      const count = readHeaderCartCount();
+      if (count === 0 && !findCartIframe()) {
+        const result = afterCheckout(queue);
+        log("checkout wait: cart is empty, continuing with the next items");
+        if (result.next === "done") {
+          finishQueue(result.queue, "all items processed");
+          return;
+        }
+        saveQueue(result.queue);
+        const url = currentItemUrl(result.queue);
+        if (url) go(url, result.queue.items[result.queue.index]?.productId);
+        return;
+      }
+      saveQueue({ ...queue, phase: "paused" });
+      log("queue paused: checkout did not complete in time");
+      host.refreshPanel();
+    }
+  }
+  async function queueTick() {
+    if (!host || busy || navigating) return;
+    const queue = loadQueue();
+    if (!queue || queue.phase === "paused") return;
+    busy = true;
+    try {
+      if (queue.phase === "checkout") {
+        await checkoutTick(queue);
+        return;
+      }
+      if (queue.index >= queue.items.length) {
+        if (queue.batchAdded > 0) await beginCheckout(queue);
+        else finishQueue(queue, "all items processed");
+        return;
+      }
+      if (onItemPage(queue)) {
+        await processItemPage(queue);
+        return;
+      }
+      const url = currentItemUrl(queue);
+      if (url && !findCartIframe()) {
+        const item = queue.items[queue.index];
+        log(`opening item ${queue.index + 1}/${queue.items.length}: ${item.productId}`);
+        go(url, item.productId);
+      }
+    } finally {
+      busy = false;
+    }
+  }
 
   // src/runtime.ts
   var settings = loadSettings();
   var session = loadSession();
   var timer = null;
-  var busy = false;
+  var busy2 = false;
   var shadow = null;
   var purchaseClicked = false;
   var heartbeatTimer = null;
@@ -1950,7 +2868,15 @@
     settings = loadSettings();
     session = loadSession();
     session = { ...session, log: loadLog() };
-    renderPanel(shadow, settings, session, currentStatus(), iframeStatusText(), iframeMissing());
+    renderPanel(
+      shadow,
+      settings,
+      session,
+      currentStatus(),
+      iframeStatusText(),
+      iframeMissing(),
+      isTopWindow() && isStoreHost() ? queuePanelInfo() : void 0
+    );
   }
   function localizeReason(reason, lang) {
     if (lang === "en") return reason;
@@ -2003,11 +2929,11 @@
   async function tick() {
     settings = loadSettings();
     session = loadSession();
-    if (!settings.running || busy) {
+    if (!settings.running || busy2) {
       schedule();
       return;
     }
-    busy = true;
+    busy2 = true;
     try {
       await runCycle();
     } catch (error) {
@@ -2015,7 +2941,7 @@
       saveSession(session);
       debug(`Fehler: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
-      busy = false;
+      busy2 = false;
       schedule();
     }
   }
@@ -2044,6 +2970,11 @@
       return;
     }
     if (isTopWindow() && isStoreHost()) {
+      const queue = loadQueue();
+      if (queue && queue.phase !== "checkout") {
+        debug("psfree queue is adding items; cart checkout waits for the next batch of 10");
+        return;
+      }
       handleStoreTop();
       return;
     }
@@ -2163,8 +3094,8 @@
     if (lastStoreUrl) candidates.push(lastStoreUrl);
     for (const frame of frames) {
       try {
-        const host = new URL(frame.src, location.href).searchParams.get("hostUrl");
-        if (host) candidates.push(host);
+        const host2 = new URL(frame.src, location.href).searchParams.get("hostUrl");
+        if (host2) candidates.push(host2);
       } catch {
       }
     }
@@ -2254,11 +3185,11 @@
     if (!frames.length) return false;
     if (purchaseRecentlySubmitted() || isOrderConfirmationPage()) return false;
     const now = Date.now();
-    const waitMs = errorReloadWaitMs(lastErrorReload(), now);
-    if (waitMs > 0) {
+    const waitMs2 = errorReloadWaitMs(lastErrorReload(), now);
+    if (waitMs2 > 0) {
       if (cooldownLoggedFor !== signal.id) {
         cooldownLoggedFor = signal.id;
-        debug(`cart error reload delayed: cooldown, ${Math.ceil(waitMs / 1e3)} s remaining`);
+        debug(`cart error reload delayed: cooldown, ${Math.ceil(waitMs2 / 1e3)} s remaining`);
       }
       return true;
     }
@@ -2598,6 +3529,11 @@
     return new Promise((resolve) => window.setTimeout(resolve, ms));
   }
   function start() {
+    const queue = isTopWindow() && isStoreHost() ? loadQueue() : null;
+    if (queue && queue.phase === "paused") {
+      resumeQueue();
+      return;
+    }
     settings = { ...loadSettings(), running: true };
     session = { ...loadSession(), pausedReason: null, consecutiveErrors: 0, purchaseClickedAt: null };
     saveSettings(settings);
@@ -2607,6 +3543,7 @@
     schedule(isTestHarness() ? 150 : 400);
   }
   function stop() {
+    if (isTopWindow() && isStoreHost()) pauseQueue();
     settings = { ...loadSettings(), running: false };
     session = { ...loadSession(), pausedReason: null, purchaseClickedAt: null };
     saveSettings(settings);
@@ -2819,6 +3756,37 @@
     } else {
       session = loadSession();
     }
+    if (isTopWindow() && isStoreHost()) {
+      initQueueRunner({
+        debug,
+        lang: () => loadSettings().lang,
+        isRunning: () => loadSettings().running,
+        setRunning: (running) => {
+          settings = { ...loadSettings(), running };
+          saveSettings(settings);
+          if (running) {
+            session = { ...loadSession(), pausedReason: null };
+            saveSession(session);
+            schedule(isTestHarness() ? 150 : 400);
+          }
+          refreshPanel();
+        },
+        purchases: () => loadSession().purchases,
+        maxPurchases: () => loadSettings().maxPurchases,
+        pausedReason: () => loadSession().pausedReason,
+        refreshPanel,
+        testHarness: isTestHarness
+      });
+      consumeHandoffFragment();
+      window.addEventListener("hashchange", () => {
+        consumeHandoffFragment();
+        void queueTick();
+      });
+      window.setInterval(() => {
+        void queueTick();
+      }, isTestHarness() ? 200 : 1e3);
+      void queueTick();
+    }
     debug(`loaded in ${frame} ${location.href}`);
     debug(`frame role=${frameRole()} auto=${settings.running ? "on" : "off"}`);
     if (isCartIframe() || !isTopWindow() && isCheckoutHost()) {
@@ -2847,6 +3815,21 @@
         },
         onMaxPurchases: (value) => {
           settings = { ...loadSettings(), maxPurchases: clampMaxPurchases(value) };
+          saveSettings(settings);
+          refreshPanel();
+        },
+        onQueuePause: () => {
+          pauseQueue();
+          settings = { ...loadSettings(), running: false };
+          saveSettings(settings);
+          refreshPanel();
+        },
+        onQueueResume: () => {
+          resumeQueue();
+        },
+        onQueueCancel: () => {
+          cancelQueue();
+          settings = { ...loadSettings(), running: false };
           saveSettings(settings);
           refreshPanel();
         }
@@ -2879,7 +3862,7 @@
     if (isCartIframe()) {
       startSharedWatch(() => {
         settings = loadSettings();
-        if (settings.running && timer == null && !busy) {
+        if (settings.running && timer == null && !busy2) {
           debug("iframe saw auto mode on, starting cart checks");
           schedule(isTestHarness() ? 150 : 300);
         }

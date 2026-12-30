@@ -41,6 +41,10 @@ const STRINGS = {
     iframeMissing:
       "Script läuft nicht im Warenkorb-Fenster – in Tampermonkey prüfen, ob checkout.playstation.com erlaubt ist",
     none: "—",
+    queueLabel: "psfree-Warteschlange",
+    queuePause: "Pause",
+    queueResume: "Fortsetzen",
+    queueCancel: "Abbrechen",
   },
   en: {
     title: "PSN Free Checkout",
@@ -82,6 +86,10 @@ const STRINGS = {
     iframeMissing:
       "Script is not running in the cart frame – check in Tampermonkey whether checkout.playstation.com is allowed",
     none: "—",
+    queueLabel: "psfree queue",
+    queuePause: "Pause",
+    queueResume: "Resume",
+    queueCancel: "Cancel",
   },
 } as const;
 

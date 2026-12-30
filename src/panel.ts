@@ -9,6 +9,15 @@ export interface PanelHandlers {
   onCopyToken: () => void;
   onInterval: (value: number) => void;
   onMaxPurchases: (value: number) => void;
+  onQueuePause: () => void;
+  onQueueResume: () => void;
+  onQueueCancel: () => void;
+}
+
+export interface QueuePanelInfo {
+  active: boolean;
+  paused: boolean;
+  text: string;
 }
 
 const HOST_ID = "psn-free-checkout-host";
@@ -40,6 +49,7 @@ export function renderPanel(
   status: string,
   iframeStatus: string,
   iframeMissing: boolean,
+  queue?: QueuePanelInfo,
 ): void {
   const lang = settings.lang;
   setText(shadow, "pfc-title", t(lang, "title"));
@@ -79,6 +89,19 @@ export function renderPanel(
   const stop = shadow.getElementById("pfc-stop") as HTMLButtonElement | null;
   if (start) start.disabled = settings.running && !session.pausedReason;
   if (stop) stop.disabled = !settings.running && !session.pausedReason;
+
+  const queueRow = shadow.getElementById("pfc-queue");
+  if (queueRow) {
+    const active = Boolean(queue?.active);
+    queueRow.hidden = !active;
+    if (active && queue) {
+      setText(shadow, "pfc-queue-label", t(lang, "queueLabel"));
+      setText(shadow, "pfc-queue-text", queue.text);
+      setText(shadow, "pfc-queue-pause", queue.paused ? t(lang, "queueResume") : t(lang, "queuePause"));
+      shadow.getElementById("pfc-queue-pause")?.setAttribute("data-paused", String(queue.paused));
+      setText(shadow, "pfc-queue-cancel", t(lang, "queueCancel"));
+    }
+  }
 }
 
 function setText(shadow: ShadowRoot, id: string, value: string): void {
@@ -92,6 +115,12 @@ function bindPanel(shadow: ShadowRoot, handlers: PanelHandlers): void {
   shadow.getElementById("pfc-lang")?.addEventListener("click", () => handlers.onLang());
   shadow.getElementById("pfc-copy")?.addEventListener("click", () => handlers.onCopyLog());
   shadow.getElementById("pfc-token")?.addEventListener("click", () => handlers.onCopyToken());
+  shadow.getElementById("pfc-queue-pause")?.addEventListener("click", () => {
+    const btn = shadow.getElementById("pfc-queue-pause");
+    if (btn?.getAttribute("data-paused") === "true") handlers.onQueueResume();
+    else handlers.onQueuePause();
+  });
+  shadow.getElementById("pfc-queue-cancel")?.addEventListener("click", () => handlers.onQueueCancel());
   shadow.getElementById("pfc-interval")?.addEventListener("change", (event) => {
     const value = Number((event.target as HTMLInputElement).value);
     handlers.onInterval(value);
@@ -129,7 +158,11 @@ function panelMarkup(): string {
       }
       button:disabled { opacity: .45; cursor: default; }
       #pfc-stop { background: #8a3140; }
-      #pfc-lang, #pfc-copy, #pfc-token { background: #31425c; }
+      #pfc-lang, #pfc-copy, #pfc-token, #pfc-queue-pause { background: #31425c; }
+      #pfc-queue-cancel { background: #8a3140; }
+      #pfc-queue { border: 1px solid #2b3b55; border-radius: 6px; padding: 6px; margin-bottom: 6px; }
+      #pfc-queue[hidden] { display: none; }
+      #pfc-queue-text { font-weight: 600; }
       input {
         width: 64px;
         background: #182334;
@@ -164,6 +197,13 @@ function panelMarkup(): string {
       </div>
       <div class="row">
         <button id="pfc-token" type="button" class="grow"></button>
+      </div>
+      <div id="pfc-queue" hidden>
+        <div class="row"><span class="muted" id="pfc-queue-label"></span><span id="pfc-queue-text" class="grow"></span></div>
+        <div class="row">
+          <button id="pfc-queue-pause" type="button"></button>
+          <button id="pfc-queue-cancel" type="button"></button>
+        </div>
       </div>
       <div class="row"><span class="muted" id="pfc-status-label"></span><span id="pfc-status" class="grow"></span></div>
       <div class="row"><label class="muted grow" id="pfc-interval-label"></label><input id="pfc-interval" type="number" min="15" step="1"></div>

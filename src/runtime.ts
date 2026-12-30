@@ -38,6 +38,16 @@ import { notifyUser } from "./notify";
 import { ensurePanel, renderPanel } from "./panel";
 import { CHECKOUT_HOST, STORE_HOST, STORE_LATEST_PATH } from "./selectors";
 import {
+  cancelQueue,
+  consumeHandoffFragment,
+  initQueueRunner,
+  loadQueue,
+  pauseQueue,
+  queuePanelInfo,
+  queueTick,
+  resumeQueue,
+} from "./queue-runner";
+import {
   clearCartOpened,
   loadCartError,
   loadLastCartErrorReload,
@@ -153,7 +163,15 @@ function refreshPanel(): void {
   settings = loadSettings();
   session = loadSession();
   session = { ...session, log: loadLog() };
-  renderPanel(shadow, settings, session, currentStatus(), iframeStatusText(), iframeMissing());
+  renderPanel(
+    shadow,
+    settings,
+    session,
+    currentStatus(),
+    iframeStatusText(),
+    iframeMissing(),
+    isTopWindow() && isStoreHost() ? queuePanelInfo() : undefined,
+  );
 }
 
 function localizeReason(reason: string, lang: Lang): string {
@@ -271,6 +289,11 @@ async function runCycle(): Promise<void> {
   }
 
   if (isTopWindow() && isStoreHost()) {
+    const queue = loadQueue();
+    if (queue && queue.phase !== "checkout") {
+      debug("psfree queue is adding items; cart checkout waits for the next batch of 10");
+      return;
+    }
     handleStoreTop();
     return;
   }
@@ -913,6 +936,11 @@ function wait(ms: number): Promise<void> {
 }
 
 function start(): void {
+  const queue = isTopWindow() && isStoreHost() ? loadQueue() : null;
+  if (queue && queue.phase === "paused") {
+    resumeQueue();
+    return;
+  }
   settings = { ...loadSettings(), running: true };
   session = { ...loadSession(), pausedReason: null, consecutiveErrors: 0, purchaseClickedAt: null };
   saveSettings(settings);
@@ -923,6 +951,7 @@ function start(): void {
 }
 
 function stop(): void {
+  if (isTopWindow() && isStoreHost()) pauseQueue();
   settings = { ...loadSettings(), running: false };
   session = { ...loadSession(), pausedReason: null, purchaseClickedAt: null };
   saveSettings(settings);
@@ -1177,6 +1206,38 @@ export function boot(): void {
     session = loadSession();
   }
 
+  if (isTopWindow() && isStoreHost()) {
+    initQueueRunner({
+      debug,
+      lang: () => loadSettings().lang,
+      isRunning: () => loadSettings().running,
+      setRunning: (running) => {
+        settings = { ...loadSettings(), running };
+        saveSettings(settings);
+        if (running) {
+          session = { ...loadSession(), pausedReason: null };
+          saveSession(session);
+          schedule(isTestHarness() ? 150 : 400);
+        }
+        refreshPanel();
+      },
+      purchases: () => loadSession().purchases,
+      maxPurchases: () => loadSettings().maxPurchases,
+      pausedReason: () => loadSession().pausedReason,
+      refreshPanel,
+      testHarness: isTestHarness,
+    });
+    consumeHandoffFragment();
+    window.addEventListener("hashchange", () => {
+      consumeHandoffFragment();
+      void queueTick();
+    });
+    window.setInterval(() => {
+      void queueTick();
+    }, isTestHarness() ? 200 : 1000);
+    void queueTick();
+  }
+
   debug(`loaded in ${frame} ${location.href}`);
   debug(`frame role=${frameRole()} auto=${settings.running ? "on" : "off"}`);
 
@@ -1207,6 +1268,21 @@ export function boot(): void {
       },
       onMaxPurchases: (value) => {
         settings = { ...loadSettings(), maxPurchases: clampMaxPurchases(value) };
+        saveSettings(settings);
+        refreshPanel();
+      },
+      onQueuePause: () => {
+        pauseQueue();
+        settings = { ...loadSettings(), running: false };
+        saveSettings(settings);
+        refreshPanel();
+      },
+      onQueueResume: () => {
+        resumeQueue();
+      },
+      onQueueCancel: () => {
+        cancelQueue();
+        settings = { ...loadSettings(), running: false };
         saveSettings(settings);
         refreshPanel();
       },

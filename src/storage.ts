@@ -16,6 +16,8 @@ export const CART_ERROR_RELOAD_KEY = "psn-free-checkout-cart-error-reload-v1";
 export const CART_OPENED_KEY = "psn-free-checkout-cart-opened-v1";
 export const SESSION_MARK = "psn-free-checkout-session-mark";
 export const LOG_LIMIT = 80;
+export const QUEUE_KEY = "psn-free-checkout-psfree-queue-v1";
+export const QUEUE_CHUNKS_KEY = "psn-free-checkout-psfree-chunks-v1";
 
 export interface Settings {
   lang: Lang;
@@ -256,4 +258,21 @@ export function watchSharedState(onChange: () => void): void {
     /* polling covers managers without this API */
   }
   window.setInterval(onChange, 1000);
+}
+
+/** psfree handoff queue (shared GM storage so it survives navigation between product pages). */
+export function loadQueueRaw(): unknown {
+  return readShared<unknown>(QUEUE_KEY, null);
+}
+
+export function saveQueueRaw(value: unknown): void {
+  writeShared(QUEUE_KEY, value);
+}
+
+export function loadQueueChunksRaw(): unknown {
+  return readShared<unknown>(QUEUE_CHUNKS_KEY, null);
+}
+
+export function saveQueueChunksRaw(value: unknown): void {
+  writeShared(QUEUE_CHUNKS_KEY, value);
 }
